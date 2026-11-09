@@ -11,7 +11,7 @@ from __future__ import annotations
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 AppEnv = Literal["development", "staging", "production"]
@@ -230,6 +230,35 @@ class Settings(BaseSettings):
     openai_api_key: str | None = None
     # Tavily — web search route.
     tavily_api_key: str | None = None
+
+    @field_validator(
+        "database_url",
+        "database_migration_url",
+        "fastembed_cache_dir",
+        "supabase_url",
+        "supabase_service_role_key",
+        "qdrant_url",
+        "qdrant_api_key",
+        "groq_api_key",
+        "openrouter_api_key",
+        "openai_api_key",
+        "tavily_api_key",
+        mode="before",
+    )
+    @classmethod
+    def _blank_to_none(cls, value: object) -> object:
+        """Treat a blank or whitespace-only env value as unset (``None``).
+
+        An env-file line like ``SAHANA_DATABASE_URL=`` loads as ``""``, which is
+        not ``None`` and would otherwise be handed to a connection builder and
+        crash at startup (``ArgumentError`` from SQLAlchemy). Coercing blanks to
+        ``None`` at the config layer means a blank line == field unset == the
+        dependency is reported not-ready, and it protects every consumer (the app
+        lifespan, Alembic, the vector/LLM clients), not just one call site.
+        """
+        if isinstance(value, str) and value.strip() == "":
+            return None
+        return value
 
     @property
     def is_production(self) -> bool:
