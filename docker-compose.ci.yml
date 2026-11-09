@@ -39,3 +39,10 @@ services:
         condition: service_healthy
       qdrant:
         condition: service_started
+
+  # The one-shot KB ingest needs the same ephemeral Qdrant and the local embedder
+  # so the keyless overlay can load the corpus without an OpenAI key.
+  ingest:
+    environment:
+      SAHANA_KB_EMBEDDER: local
+      SAHANA_QDRANT_URL: http://qdrant:6333
