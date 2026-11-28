@@ -46,6 +46,10 @@ WORKDIR /app
 
 COPY --from=builder --chown=sahana:sahana /app/.venv /app/.venv
 COPY --chown=sahana:sahana src ./src
+# Alembic config + migrations so the schema can be created from the container
+# (the one-shot `migrate` compose service), not only from a host checkout.
+COPY --chown=sahana:sahana alembic.ini ./alembic.ini
+COPY --chown=sahana:sahana alembic ./alembic
 
 USER sahana
 
