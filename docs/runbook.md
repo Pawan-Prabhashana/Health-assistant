@@ -26,14 +26,34 @@ RAG/CAG; Groq → classifiers; OpenRouter → synth; Tavily → web search. Set
 
 ## Migrations and knowledge-base ingestion
 
+Against a configured (Supabase) database, from a host checkout:
+
 ```bash
 make migrate                                   # Alembic upgrade head (direct connection)
 docker compose --profile tools run --rm ingest # one-shot KB ingest into Qdrant (idempotent)
 ```
 
+Schema creation is also runnable **inside Docker** — the image ships `alembic.ini`
+and the migrations, and a one-shot `migrate` service applies them with no host
+tooling: `docker compose run --rm migrate`. This is what the keyless overlay uses.
+
 RAG returns nothing until the KB is ingested. Re-running ingest is safe; re-run
 with `--recreate` (via `make ingest`) when the KB embedder — and therefore the
 vector dimension — changes.
+
+### Keyless overlay (ephemeral Postgres + Qdrant, fake providers)
+
+```bash
+cp .env.docker.example .env
+docker compose -f docker-compose.yml -f docker-compose.ci.yml up -d
+docker compose -f docker-compose.yml -f docker-compose.ci.yml run --rm migrate
+docker compose -f docker-compose.yml -f docker-compose.ci.yml exec api python -m sahana_api.seed
+docker compose -f docker-compose.yml -f docker-compose.ci.yml --profile tools run --rm ingest
+```
+
+The overlay publishes no host database port, so it never collides with a local
+Postgres. In fake mode every answer is canned and out-of-scope is not refused;
+real answers and refusals need live keys.
 
 ## Reading the metrics
 

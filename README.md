@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="Sahana%20Logo.png" alt="Sahana" width="180">
+  <img src="sahana-logo.svg" alt="Sahana" width="112">
 </p>
 
 # Sahana
@@ -92,6 +92,28 @@ Stop the stack with `docker compose down`.
 > On first boot the api downloads the local MiniLM embedder and tokenizer into
 > the `hf_cache` volume. The healthcheck `start_period` absorbs this, so the
 > container is not marked unhealthy during the one-time download.
+
+### Keyless local run (no keys, no accounts)
+
+To try the full UI on a machine with only Docker, use the CI overlay: it adds an
+ephemeral Postgres and Qdrant and runs in fake provider mode. Migrations, seeding,
+and KB ingestion all run inside the containers — no host tooling and no published
+database port (so it never collides with a local Postgres):
+
+```bash
+cp .env.docker.example .env
+docker compose -f docker-compose.yml -f docker-compose.ci.yml up -d
+docker compose -f docker-compose.yml -f docker-compose.ci.yml run --rm migrate
+docker compose -f docker-compose.yml -f docker-compose.ci.yml exec api python -m sahana_api.seed
+docker compose -f docker-compose.yml -f docker-compose.ci.yml --profile tools run --rm ingest
+# open http://localhost:8080 — identify with a phone and chat
+```
+
+Routing, streaming, sessions, memory, the CRM card, and the whole UI work. In
+**fake mode every answer is a canned string**, and an out-of-scope question is
+**not** refused (the guardrail always passes) — real answers and refusals need
+live keys (see below). Tear down with
+`docker compose -f docker-compose.yml -f docker-compose.ci.yml down -v`.
 
 ### Minimum to boot vs full functionality
 
