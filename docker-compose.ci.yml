@@ -10,9 +10,9 @@ services:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres
       POSTGRES_DB: sahana
-    # Published so the runner can apply Alembic migrations before the app starts.
-    ports:
-      - "5432:5432"
+    # Not published to the host: the api, migrate, and ingest services all reach it
+    # over the internal `sahana` network as `postgres:5432`, so there is no
+    # collision with a Postgres already running on the host.
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres -d sahana"]
       interval: 5s
@@ -39,6 +39,16 @@ services:
         condition: service_healthy
       qdrant:
         condition: service_started
+
+  # The one-shot migrate applies the schema to the ephemeral Postgres over the
+  # internal network, so `run --rm migrate` needs no host tooling or host port.
+  migrate:
+    environment:
+      SAHANA_DATABASE_URL: postgresql+asyncpg://postgres:postgres@postgres:5432/sahana
+      SAHANA_DATABASE_MIGRATION_URL: postgresql+asyncpg://postgres:postgres@postgres:5432/sahana
+    depends_on:
+      postgres:
+        condition: service_healthy
 
   # The one-shot KB ingest needs the same ephemeral Qdrant and the local embedder
   # so the keyless overlay can load the corpus without an OpenAI key.
