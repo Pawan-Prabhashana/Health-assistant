@@ -72,6 +72,20 @@ services:
   # runs; it is idempotent (Phase 2), so it is safe to run on every deploy. Not
   # started by default — it lives behind the `tools` profile:
   #   docker compose --profile tools run --rm ingest
+  # One-shot schema migration (Alembic), runnable from inside the image so no host
+  # checkout or tooling is needed. Run with:
+  #   docker compose run --rm migrate
+  migrate:
+    image: sahana-api:latest
+    profiles:
+      - tools
+    env_file:
+      - .env
+    command: ["alembic", "upgrade", "head"]
+    networks:
+      - sahana
+    restart: "no"
+
   ingest:
     image: sahana-api:latest
     profiles:

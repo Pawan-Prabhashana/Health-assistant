@@ -35,9 +35,14 @@ def _resolve_url() -> str:
     if configured:
         return configured
     settings = get_settings()
-    if settings.database_migration_url is None:
-        raise RuntimeError("SAHANA_DATABASE_MIGRATION_URL is not configured")
-    return settings.database_migration_url
+    # Prefer the direct/non-pooled migration URL; fall back to the runtime URL so a
+    # single-URL deploy (e.g. the keyless Docker stack) can still migrate.
+    url = settings.database_migration_url or settings.database_url
+    if url is None:
+        raise RuntimeError(
+            "SAHANA_DATABASE_MIGRATION_URL (or SAHANA_DATABASE_URL) is not configured"
+        )
+    return url
 
 
 def run_migrations_offline() -> None:
