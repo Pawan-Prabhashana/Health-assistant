@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import os
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
@@ -48,11 +49,46 @@ from sahana_api.vector.collections import ensure_collection
 
 _logger = get_logger("sahana_api.kb.ingest")
 
-# Repository-root data directory: apps/api/src/sahana_api/kb/ingest.py -> parents[5].
-DEFAULT_KB_ROOT = Path(__file__).resolve().parents[5] / "data" / "kb"
+# Environment override for the corpus directory, consulted when no --path is given.
+_KB_PATH_ENV = "SAHANA_KB_PATH"
 
 # Fixed namespace for deterministic point IDs.
 _POINT_NAMESPACE = uuid.uuid5(uuid.NAMESPACE_DNS, "kb.sahana.local")
+
+
+def default_kb_root() -> Path | None:
+    """Best-effort location of the ``data/kb`` corpus by walking up from this file.
+
+    Indexing ``parents[n]`` is unsafe — in the slim container image this file sits
+    at ``/app/src/sahana_api/kb/ingest.py`` with fewer than five parents, so a
+    fixed index raised ``IndexError`` at import time. Walking the parents stops at
+    the filesystem root and returns ``None`` when no ``data/kb`` exists (the
+    container mounts it at ``/data/kb`` and passes ``--path`` instead).
+    """
+    here = Path(__file__).resolve()
+    for parent in (here, *here.parents):
+        candidate = parent / "data" / "kb"
+        if candidate.is_dir():
+            return candidate
+    return None
+
+
+def resolve_kb_root(cli_path: Path | None) -> Path:
+    """Resolve the effective corpus root: ``--path``, then ``$SAHANA_KB_PATH``, then
+    the autodetected ``data/kb``. Raises ``SystemExit`` with a clear message when
+    none resolves, rather than crashing at import time."""
+    if cli_path is not None:
+        return cli_path
+    env_path = os.environ.get(_KB_PATH_ENV)
+    if env_path:
+        return Path(env_path)
+    detected = default_kb_root()
+    if detected is None:
+        raise SystemExit(
+            "knowledge-base directory not found: pass --path <dir> or set "
+            f"{_KB_PATH_ENV} (expected a directory of Markdown documents)."
+        )
+    return detected
 
 
 @dataclass(frozen=True)
@@ -188,17 +224,19 @@ def main() -> None:
         action="store_true",
         help="Drop and recreate the collection (required when the embedder dimension changes).",
     )
+    default_help = f"default: autodetected data/kb, or ${_KB_PATH_ENV}"
     parser.add_argument(
         "--path",
         type=Path,
-        default=DEFAULT_KB_ROOT,
-        help=f"Directory of KB Markdown documents (default: {DEFAULT_KB_ROOT}).",
+        default=None,
+        help=f"Directory of KB Markdown documents ({default_help}).",
     )
     args = parser.parse_args()
 
+    root = resolve_kb_root(args.path)
     settings = get_settings()
     configure_logging(settings)
-    asyncio.run(_run(settings, root=args.path, recreate=args.recreate))
+    asyncio.run(_run(settings, root=root, recreate=args.recreate))
 
 
 if __name__ == "__main__":
