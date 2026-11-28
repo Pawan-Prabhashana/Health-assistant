@@ -104,24 +104,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
-        with:
-          version: "0.8.4"
-          python-version: "3.13"
-          enable-cache: true
-          cache-dependency-glob: apps/api/uv.lock
       - name: Prepare env (fake providers, ephemeral pg + qdrant)
         run: cp .env.docker.example .env
-      - name: Start Postgres and Qdrant
-        run: docker compose -f docker-compose.yml -f docker-compose.ci.yml up -d postgres qdrant
-      - name: Apply migrations from the runner
-        working-directory: apps/api
-        env:
-          SAHANA_DATABASE_MIGRATION_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/sahana
-        run: |
-          uv sync --extra dev --frozen
-          for i in $(seq 1 30); do pg_isready -h localhost -p 5432 -U postgres && break || sleep 2; done
-          uv run alembic upgrade head
       - name: Build and start the full stack
         run: docker compose -f docker-compose.yml -f docker-compose.ci.yml up -d --build
       - name: Wait for both containers healthy
@@ -135,6 +119,8 @@ jobs:
             sleep 3
           done
           echo "::error::containers did not become healthy"; docker compose -f docker-compose.yml -f docker-compose.ci.yml logs; exit 1
+      - name: Apply the schema with the in-Docker migrate service
+        run: docker compose -f docker-compose.yml -f docker-compose.ci.yml run --rm migrate
       - name: Create a session through nginx
         id: session
         run: |
