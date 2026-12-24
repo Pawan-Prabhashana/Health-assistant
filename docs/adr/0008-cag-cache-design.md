@@ -1,6 +1,6 @@
 # 8. CAG cache design
 
-- Status: Accepted
+- Status: Accepted. Only handbook answers are cached since [ADR 0018](0018-safety-screen-and-shared-history.md)
 - Date: 2026-08-27
 
 ## Context
@@ -9,7 +9,7 @@ Many questions to a hospital assistant are repeat FAQs ("what are the visiting
 hours?"). Re-running the full classify-and-route pipeline for each is wasteful.
 A cache that recognizes a semantically equivalent question and returns a prior
 answer can short-circuit these in roughly 300ms. The cache must be fast, cheap,
-and — critically — must never serve a personalized or PII-bearing answer.
+and, critically, must never serve a personalized or PII-bearing answer.
 
 ## Decision
 
@@ -51,4 +51,4 @@ served.
 - Threshold and TTL are configuration, so the freshness/precision trade-off is
   tunable per environment without code changes.
 - KNN-1 means a paraphrase just below the threshold is a miss (falls through to
-  the pipeline) rather than a wrong hit — a deliberate bias toward correctness.
+  the pipeline) rather than a wrong hit, a deliberate bias toward correctness.

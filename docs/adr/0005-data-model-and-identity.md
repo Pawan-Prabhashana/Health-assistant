@@ -1,6 +1,6 @@
 # 5. Data model and phone-based identity
 
-- Status: Accepted
+- Status: Accepted. Identity by phone number alone was replaced by [ADR 0017](0017-verified-sign-in.md)
 - Date: 2026-08-26
 
 ## Context
@@ -20,7 +20,7 @@ is an upsert on phone; `GET /patients/by-phone/{phone}` is how the chat layer
 will recognize a caller.
 
 **MRN scheme.** Each patient also has a human-readable medical record number
-(`mrn`, e.g. `P-10023`) — the "Patient ID" shown in the CRM table. MRNs are
+(`mrn`, e.g. `P-10023`), the "Patient ID" shown in the CRM table. MRNs are
 allocated by a Postgres sequence (`patient_mrn_seq`, `START WITH 10023`) via the
 column default `'P-' || nextval('patient_mrn_seq')`. Allocation follows insertion
 order, so a fresh seed reproduces the slide's IDs (John Doe → `P-10023`). A
@@ -30,8 +30,7 @@ it.
 
 **Sessions may be anonymous.** A conversation `session.patient_id` is nullable: a
 thread can begin before the caller identifies themselves, and the chat layer
-associates it once the phone resolves. Messages exist as a table now (written by
-a later phase) so the schema is stable; the reserved `metadata` JSONB column
+associates it once the phone resolves. Messages exist as a table now so the schema is stable; the reserved `metadata` JSONB column
 holds route/latency/token accounting later.
 
 **Enums are defined once.** Each enumerated state (`patient.status`,

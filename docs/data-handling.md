@@ -1,64 +1,50 @@
 # Data handling
 
-How Sahana treats personal data. The governing decision is
-[ADR 0006](adr/0006-pii-pdpa-handling.md); this page is the operational summary.
+Sahana holds personal data under Sri Lanka's Personal Data Protection Act (No. 9 of 2022). The
+decisions behind this page are [ADR 0006](adr/0006-pii-pdpa-handling.md),
+[ADR 0017](adr/0017-verified-sign-in.md), and
+[ADR 0018](adr/0018-safety-screen-and-shared-history.md).
 
-## What is personal data here
+## What is stored
 
-Under Sri Lanka's PDPA, both the **phone number** and the **full name** of a
-patient are personal data. Sahana stores:
+| Data | Where | Why |
+| --- | --- | --- |
+| Phone number | `patients.phone` | Sign-in |
+| Name, patient ID, status | `patients` | Shown to the patient |
+| Appointments | `appointments` | Shown to the patient |
+| Conversations and summaries | `sessions`, `messages` | Shown to their owner, and used as context |
+| Sign-in codes | `sign_in_codes` | Salted hash only, valid for five minutes |
 
-| Data                     | Where            | Why                                    |
-| ------------------------ | ---------------- | -------------------------------------- |
-| Phone number (E.164)     | `patients.phone` | Identity key; how a caller is resolved |
-| Full name                | `patients.full_name` | Shown in the patient's own CRM view |
-| Medical record number    | `patients.mrn`   | Human-readable record ID (`P-10023`)   |
-| Clinical status          | `patients.status`| CRM reply                              |
-| Appointments             | `appointments`   | CRM context                            |
-| Conversation threads     | `sessions`       | Linked to a patient by opaque id       |
-| Messages                 | `messages`       | Conversation content (later phase)     |
+Handbook answers are cached without any link to who asked. A question that contains a phone number,
+patient ID, or name introduction is never cached.
 
-No secrets, credentials, or real personal data are stored in the repository or
-in seed data.
+## What leaves the system
 
-## Data minimization
+- **Model providers** receive the question and recent messages. A reply that held a patient's record
+  is replaced by a placeholder first, so records are never sent. Patients can still type personal
+  things into a question themselves.
+- **Tavily** receives the question when web search runs.
+- **The SMS gateway** receives the phone number and code.
+- In demo mode, nothing leaves.
 
-- **List and aggregate responses never return `phone` or `full_name`.** Session
-  lists expose only the opaque `patient_id`.
-- **Single-record identity only.** `phone` and `full_name` appear only in a
-  single patient record fetched by that patient's own identity.
-- **Errors never echo input.** Error responses use a stable code and a generic
-  message; an invalid phone number is never reflected back.
+## Who can see what
 
-## Log redaction
+A patient sees only their own record and conversations. A guest sees only conversations from the same
+browser. There is no staff view and no endpoint that lists patients. Someone else's conversation is
+reported as missing.
 
-- A structlog processor masks the values of sensitive keys (`phone`,
-  `full_name`, `name`) to `[redacted]` in every environment.
-- **Convention:** pass PII only as structured log fields
-  (`logger.info("event", phone=...)`), never interpolated into the message
-  string. Interpolated values cannot be redacted.
-- Extend the sensitive set with `sahana_api.logging.mark_sensitive(...)` when new
-  personal fields are introduced.
-- A test (`tests/test_logging_redaction.py`) asserts raw phone and name never
-  appear in emitted logs.
+## Logs
 
-## Right to erasure (PDPA)
+Phone numbers and names are masked by a log processor, and message text is never logged. Pass personal
+values as fields (`logger.info("event", phone=...)`), never inside the message, or they cannot be
+masked.
 
-`DELETE /patients/{id}` performs a **hard delete**:
+## Erasure
 
-1. The `patients` row is removed.
-2. `ON DELETE CASCADE` removes the patient's `appointments`, `sessions`, and
-   `messages` in the same transaction.
+"Delete my data", or `DELETE /patients/me`, removes the patient, appointments, conversations, and
+messages in one transaction. There is no soft delete. Sessions on other devices stop working at once.
+Backups are the operator's to manage.
 
-There is no soft-delete flag and no retained shadow copy. Erasure is verified by
-`tests/test_patients_api.py::test_delete_patient_cascades_sessions` and
-`tests/test_repositories.py::test_patient_delete_cascades`.
-
-## Transport and storage notes
-
-- Phone numbers are normalized to E.164 before storage, so there is one canonical
-  representation per person.
-- All timestamps are stored as `timestamptz` in UTC.
-- Personal data is never placed in URLs beyond the deliberate
-  `GET /patients/by-phone/{phone}` identity lookup, and never in query strings for
-  list endpoints (which filter by phone via an explicit, validated parameter).
+These rules are covered by `tests/test_access_control.py`, `tests/test_auth.py`,
+`tests/test_logging_redaction.py`, and `test_no_patient_record_ever_reaches_a_model` in
+`tests/test_chat_api.py`.

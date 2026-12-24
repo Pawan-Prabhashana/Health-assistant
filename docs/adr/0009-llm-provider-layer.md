@@ -1,14 +1,14 @@
 # 9. LLM provider layer
 
-- Status: Accepted
+- Status: Accepted. The synthesis model is now `google/gemini-3.5-flash-lite`, because the original was retired
 - Date: 2026-08-27
 
 ## Context
 
-The decision graph (Phase 4) runs a guardrail classifier, a router classifier,
+The decision graph runs a guardrail classifier, a router classifier,
 and a CAG lookup in parallel, then synthesizes a reply on the tool-backed paths.
-Those steps need typed LLM transport for three model roles — guardrail, router,
-synth — with timeouts, bounded retries, structured (JSON) outputs, streaming, and
+Those steps need typed LLM transport for three model roles, guardrail, router,
+synth, with timeouts, bounded retries, structured (JSON) outputs, streaming, and
 per-call cost/latency accounting, plus a way to run the whole system in tests
 without network or API keys. Model IDs and prices drift and must not be baked
 into code.
@@ -18,7 +18,7 @@ into code.
 **One OpenAI-compatible transport.** Both Groq and OpenRouter expose
 OpenAI-compatible APIs, so a single async transport (the `openai` `AsyncOpenAI`
 client, already a dependency) serves all roles, configured per provider with a
-different `base_url`, API key, and — for OpenRouter — `HTTP-Referer`/`X-Title`
+different `base_url`, API key, and, for OpenRouter, `HTTP-Referer`/`X-Title`
 attribution headers. One code path, three configured roles. Base URLs: Groq
 `https://api.groq.com/openai/v1`, OpenRouter `https://openrouter.ai/api/v1`.
 
@@ -40,8 +40,8 @@ retried (a partial stream is unsafe to replay). The retry policy is an isolated,
 tested unit.
 
 **Accounting.** Every completion emits a structured `llm.usage` log (role, model,
-prompt/completion tokens, estimated cost, latency ms) — the record Phase 6 writes
-into `messages.metadata` and Phase 9 aggregates. Message content is never logged,
+prompt/completion tokens, estimated cost, latency ms), the record that is also
+stored in `messages.metadata` and exported as metrics. Message content is never logged,
 so no PII reaches the logs.
 
 **Fake mode.** A deterministic `FakeChatModel` implements the same contract with
@@ -74,8 +74,8 @@ providers are OpenAI-compatible.
 
 ## Consequences
 
-- Phase 4 depends on `get_model("guardrail"|"router"|"synth")`, structured
-  outputs for the classifiers, and streaming for synth — all vendor-agnostic.
+- The graph depends on `get_model("guardrail"|"router"|"synth")`, structured
+  outputs for the classifiers, and streaming for synth, all vendor-agnostic.
 - Model swaps and price updates are configuration, tracked in one place.
 - The fake keeps the default test gate hermetic; live behavior is covered by
   opt-in `llm_live` contract tests, skipped unless a key is present.

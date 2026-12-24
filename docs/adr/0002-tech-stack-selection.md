@@ -27,11 +27,10 @@ and **pytest** with **pytest-asyncio**; the ASGI app is tested in-process via
 **ESLint** (flat config) with type-checked rules and formatted by **Prettier**.
 Vite gives fast builds and a dev proxy that mirrors the production nginx routing.
 
-**Data and providers (wired in later phases).** Supabase (Postgres + pgvector)
+**Data and providers.** Supabase (Postgres + pgvector)
 for persistence, Qdrant Cloud for vector search, Groq for routing LLMs,
 OpenRouter for synthesis, OpenAI plus a local MiniLM for embeddings, and Tavily
-for web search. These are declared in configuration from Phase 0 so the
-deployment surface is stable, but no code reads them until their phase.
+for web search. All of them are declared in one typed configuration object.
 
 ## Consequences
 
@@ -39,7 +38,6 @@ deployment surface is stable, but no code reads them until their phase.
 - uv and a committed lockfile make backend builds reproducible across machines
   and containers.
 - The provider choices commit us to managed external services; local development
-  depends on network access and keys once those phases land. Phase 0 has no such
-  dependency, which keeps the foundation testable offline.
+  would depend on network access and keys, which ADR 0019 later removes.
 - Pinning specific major versions incurs periodic upgrade work, accepted in
   exchange for reproducibility.

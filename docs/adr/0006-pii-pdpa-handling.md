@@ -1,6 +1,6 @@
 # 6. PII and PDPA handling
 
-- Status: Accepted
+- Status: Accepted. The endpoints it names moved to `/patients/me` in [ADR 0017](0017-verified-sign-in.md)
 - Date: 2026-08-26
 
 ## Context
@@ -8,8 +8,8 @@
 Sahana stores phone numbers and names, which are personal data under Sri Lanka's
 Personal Data Protection Act (PDPA No. 9 of 2022). The system must avoid leaking
 that data through logs, list responses, or error messages, and must be able to
-erase a person's data on request. Phase 1 establishes this posture before any
-chat data accumulates.
+erase a person's data on request. This posture was set before any chat data
+existed.
 
 ## Decision
 

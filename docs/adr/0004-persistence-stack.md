@@ -5,7 +5,7 @@
 
 ## Context
 
-Phase 1 introduces durable state: patients, appointments, conversation sessions,
+Sahana keeps durable state: patients, appointments, conversation sessions,
 and messages. The application is asynchronous and fans out concurrent work per
 request, so the data layer must be async-native. The target database is Supabase
 Postgres, reached in production through the Supabase connection pooler
@@ -21,8 +21,8 @@ serialize an ORM object directly, they map it through a response schema.
 
 Two connection strings are configured (both `postgresql+asyncpg`):
 
-- `database_url` — the pooled runtime connection (transaction pooler, port 6543).
-- `database_migration_url` — a direct/session connection (port 5432) used only by
+- `database_url`, the pooled runtime connection (transaction pooler, port 6543).
+- `database_migration_url`, a direct/session connection (port 5432) used only by
   Alembic, because DDL needs a stable session the transaction pooler cannot give.
 
 Pgbouncer in transaction mode is incompatible with server-side prepared

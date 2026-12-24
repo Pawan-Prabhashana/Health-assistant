@@ -1,21 +1,21 @@
 # 16. UI and experience polish
 
-- Status: Accepted
+- Status: Superseded by [ADR 0020](0020-trilingual-wayfinding-interface.md)
 - Date: 2026-09-05
 
 ## Context
 
-Phase 7 shipped a functional, accessible, typed frontend, but it read as a tidy
-scaffold rather than a designed product. Phase 10 is a focused design pass that
+The first frontend was a functional, accessible, typed frontend, but it read as a tidy
+scaffold rather than a designed product. This is a focused design pass that
 elevates it to a distinctive, polished, calm healthcare interface without
-regressing the Phase 7–9 discipline: the OpenAPI-generated types, the typed
+regressing its engineering discipline: the OpenAPI-generated types, the typed
 client, and the fetch-based SSE event contract are untouched; only the components
 that consume them were restyled and reorganised.
 
 ## Decision
 
 **Visual identity.** A small, coherent brand: an inline SVG mark (a rounded teal
-tile carrying a calm heartbeat glyph, themed from the palette — no external
+tile carrying a calm heartbeat glyph, themed from the palette, no external
 asset), used in the header, the landing, and as the assistant avatar in the
 thread, with the "Sahana" wordmark. It is a consistent identity, not a logo
 exercise.
@@ -23,7 +23,7 @@ exercise.
 **Tokens over ad-hoc values.** The existing token layer was extended rather than
 sprinkled on: a fuller type scale (`--text-3xl`, tracking tokens), a `--space-7`,
 `--radius-xl`, layered elevation (`--shadow-xs…lg`), backdrop/overlay tints, and a
-single motion vocabulary — `--motion-fast/med/slow` with `--ease-out` /
+single motion vocabulary, `--motion-fast/med/slow` with `--ease-out` /
 `--ease-standard`. Every component styles from tokens; no inline-style soup; one
 styling approach (CSS Modules) throughout.
 
@@ -34,12 +34,12 @@ and empty states. No motion library was added (keeping the bundle lean and CSP
 simple); the global `prefers-reduced-motion` block disables every animation and
 transition and forces auto scroll.
 
-**Theme toggle.** An explicit, persisted theme with three states — system / light
-/ dark — cycled from a header control. `data-theme` on the document element
+**Theme toggle.** An explicit, persisted theme with three states, system / light
+/ dark, cycled from a header control. `data-theme` on the document element
 drives the token layer; "system" clears it so `prefers-color-scheme` governs, and
 an explicit choice wins in both directions. The persisted theme is applied from
 the bundle before first paint (`initTheme()` in the entrypoint), so there is no
-flash and no inline script (the Phase 8 CSP stays intact). Both palettes are fully
+flash and no inline script (the CSP stays intact). Both palettes are fully
 designed, including elevation.
 
 **Redesigned surfaces.** A calm "front desk" landing (brand, value framing, trust
@@ -62,15 +62,14 @@ assistant avatar and desktop-only hints hide, tap targets stay comfortable, and 
 surface scrolls horizontally.
 
 **Optional trace panel.** An off-by-default `<details>` disclosure on a turn
-surfaces the PII-free reasoning trace (node decisions, route, timings) for demos —
-present only for live turns, out of the way otherwise.
+surfaces the PII-free reasoning trace (node decisions, route, timings) for demos, present only for live turns, out of the way otherwise.
 
 ## Consequences
 
 - The app reads as deliberately designed and distinctly Sahana, in both themes and
   at phone and desktop widths, with a single motion vocabulary.
 - No new runtime dependency; the bundle grew modestly (CSS ~+15KB raw / ~+2KB
-  gzip, JS ~+10KB raw / ~+3KB gzip) — all from styling and small components.
+  gzip, JS ~+10KB raw / ~+3KB gzip), all from styling and small components.
 - Accessibility is preserved or improved: labelled controls, visible focus, the
   polite `aria-live` streaming announcement, `prefers-reduced-motion` honoured
   everywhere, and the CRM reply remains a semantic table.
