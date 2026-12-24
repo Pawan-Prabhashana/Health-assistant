@@ -3,16 +3,15 @@
 from __future__ import annotations
 
 import uuid
-from typing import Annotated
 
-from fastapi import APIRouter, Depends, Request, Response, status
+from fastapi import APIRouter, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from sahana_api.auth.codes import SignInCodes
 from sahana_api.auth.delivery import CodeDeliveryError, CodeSender
 from sahana_api.auth.tokens import SESSION_COOKIE, PrincipalKind, TokenSigner
 from sahana_api.config import Settings
-from sahana_api.db.session import get_session
+from sahana_api.db.session import SessionDep
 from sahana_api.errors import InvalidCodeError, ServiceUnavailableError
 from sahana_api.logging import get_logger
 from sahana_api.ratelimit import RateLimiter
@@ -24,7 +23,6 @@ from sahana_api.schemas.patients import PatientResponse
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
-SessionDep = Annotated[AsyncSession, Depends(get_session)]
 
 _logger = get_logger("sahana_api.auth")
 

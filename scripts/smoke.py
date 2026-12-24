@@ -49,7 +49,8 @@ class Browser:
                 return error.code, None
 
     def sign_in(self, phone: str) -> dict[str, Any]:
-        _, sent = self.call("POST", "/auth/code", {"phone": phone})
+        status, sent = self.call("POST", "/auth/code", {"phone": phone})
+        assert status == 202, f"sign-in code returned {status}: {sent}"
         status, patient = self.call(
             "POST", "/auth/verify", {"phone": phone, "code": sent["demo_code"]}
         )
@@ -57,7 +58,8 @@ class Browser:
         return patient
 
     def ask(self, message: str) -> dict[str, Any]:
-        _, thread = self.call("POST", "/sessions", {})
+        status, thread = self.call("POST", "/sessions", {})
+        assert status == 201, f"new conversation returned {status}: {thread}"
         status, reply = self.call(
             "POST", "/chat", {"session_id": thread["id"], "message": message}
         )
@@ -90,8 +92,12 @@ def handbook_answer() -> str:
 def repeated_question_uses_the_cache() -> str:
     question = "When does the pharmacy open?"
     first = guest().ask(question)
-    time.sleep(1)
-    second = guest().ask(question)
+    # The answer is stored just after it is sent, so allow a slow machine some time.
+    for _ in range(10):
+        time.sleep(0.5)
+        second = guest().ask(question)
+        if second["verdict"] == "cache_hit":
+            break
     assert second["verdict"] == "cache_hit", second["verdict"]
     assert second["citations"] == first["citations"]
     return f"{first['latency_ms']:.0f} ms, then {second['latency_ms']:.0f} ms"
@@ -128,7 +134,9 @@ def guest_is_asked_to_sign_in() -> str:
 def reply_streams_word_by_word() -> str:
     browser = guest()
     _, thread = browser.call("POST", "/sessions", {})
-    body = {"session_id": thread["id"], "message": "What happens at discharge?"}
+    # A question with a name in it is never cached, so this streams on every run.
+    message = "My name is Alex. What happens at discharge?"
+    body = {"session_id": thread["id"], "message": message}
     events, arrivals = [], []
     with browser.open("POST", "/api/chat/stream", body) as response:
         for line in response:

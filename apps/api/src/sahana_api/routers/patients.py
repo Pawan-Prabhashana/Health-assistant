@@ -5,11 +5,10 @@ from __future__ import annotations
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Response, status
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from sahana_api.auth.principal import CurrentPatientId
 from sahana_api.auth.tokens import SESSION_COOKIE
-from sahana_api.db.session import get_session
+from sahana_api.db.session import SessionDep
 from sahana_api.errors import UnauthenticatedError
 from sahana_api.models.patient import Patient
 from sahana_api.repositories.appointments import AppointmentRepository
@@ -20,8 +19,6 @@ from sahana_api.schemas.patients import AppointmentResponse, PatientResponse, Pa
 _SIGN_IN: dict[int | str, dict[str, Any]] = {status.HTTP_401_UNAUTHORIZED: {"model": ErrorEnvelope}}
 
 router = APIRouter(prefix="/patients/me", tags=["patients"], responses=_SIGN_IN)
-
-SessionDep = Annotated[AsyncSession, Depends(get_session)]
 
 
 async def _current_patient(patient_id: CurrentPatientId, session: SessionDep) -> Patient:

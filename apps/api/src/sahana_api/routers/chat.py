@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from typing import Annotated, Any
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request, Response, status
+from fastapi import APIRouter, BackgroundTasks, Query, Request, Response, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -19,7 +19,7 @@ from sahana_api.chat.service import (
     stream_chat,
 )
 from sahana_api.config import Settings
-from sahana_api.db.session import get_session
+from sahana_api.db.session import SessionDep
 from sahana_api.errors import NotFoundError, ServiceUnavailableError
 from sahana_api.graph.context import RequestContext
 from sahana_api.graph.pipeline import CompiledPipeline, run_pipeline
@@ -45,7 +45,6 @@ router = APIRouter(
     responses={status.HTTP_401_UNAUTHORIZED: {"model": ErrorEnvelope}},
 )
 
-SessionDep = Annotated[AsyncSession, Depends(get_session)]
 
 _NOT_FOUND: dict[int | str, dict[str, Any]] = {status.HTTP_404_NOT_FOUND: {"model": ErrorEnvelope}}
 

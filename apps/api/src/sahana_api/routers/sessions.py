@@ -5,13 +5,12 @@ from __future__ import annotations
 import uuid
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, Query, Request, Response, status
+from fastapi import APIRouter, Query, Request, Response, status
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from sahana_api.auth.principal import CurrentPrincipal
 from sahana_api.config import Settings
-from sahana_api.db.session import get_session
+from sahana_api.db.session import SessionDep
 from sahana_api.errors import ConflictError, NotFoundError, UnauthenticatedError
 from sahana_api.repositories.sessions import SessionRepository
 from sahana_api.schemas.chat import ChatMessageResponse
@@ -22,8 +21,6 @@ _SIGN_IN: dict[int | str, dict[str, Any]] = {status.HTTP_401_UNAUTHORIZED: {"mod
 _NOT_FOUND: dict[int | str, dict[str, Any]] = {status.HTTP_404_NOT_FOUND: {"model": ErrorEnvelope}}
 
 router = APIRouter(prefix="/sessions", tags=["sessions"], responses=_SIGN_IN)
-
-SessionDep = Annotated[AsyncSession, Depends(get_session)]
 
 
 @router.post(

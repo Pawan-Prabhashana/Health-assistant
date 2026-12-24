@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
+from typing import Annotated
 
-from fastapi import Request
+from fastapi import Depends, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from sahana_api.db.engine import Database, DatabaseNotConfiguredError
@@ -39,3 +40,8 @@ async def get_session(request: Request) -> AsyncIterator[AsyncSession]:
             raise
         else:
             await session.commit()
+
+
+# "function" scope commits before the response is sent. The default commits after it,
+# so a client could be told a thread exists and then get a 404 for using it.
+SessionDep = Annotated[AsyncSession, Depends(get_session, scope="function")]
