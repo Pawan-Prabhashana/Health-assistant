@@ -1,107 +1,46 @@
-// Small pure formatting helpers shared across components.
-
-import type { Route, Verdict } from '../api/types';
-
-/** Human-readable latency, e.g. `290 ms` or `2.4 s`. */
-export function formatLatency(ms: number): string {
-  if (ms < 1000) {
-    return `${Math.round(ms)} ms`;
-  }
-  return `${(ms / 1000).toFixed(1)} s`;
+export function plural(count: number, noun: string): string {
+  return `${count} ${noun}${count === 1 ? '' : 's'}`;
 }
 
-/** A short, human timestamp for a message bubble. */
-export function formatTime(iso: string): string {
+export function duration(ms: number): string {
+  return ms < 1000 ? `${Math.max(1, Math.round(ms))} ms` : `${(ms / 1000).toFixed(1)} s`;
+}
+
+/** "14:05" today, "Tue" this week, "12 Dec" before that. */
+export function shortDate(iso: string, now = new Date()): string {
   const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) {
-    return '';
+  if (date.toDateString() === now.toDateString()) {
+    return date.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
   }
-  return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const days = (now.getTime() - date.getTime()) / 86_400_000;
+  return days < 6
+    ? date.toLocaleDateString('en-GB', { weekday: 'short' })
+    : date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
 }
 
-/** A compact relative time for the session list, e.g. `just now`, `3h`, `2d`. */
-export function formatRelative(iso: string): string {
+/** Appointment times are shown on the hospital's clock, wherever the reader is. */
+export function appointmentDate(
+  iso: string,
+  timeZone: string,
+): { day: string; month: string; when: string } {
   const date = new Date(iso);
-  const ms = Date.now() - date.getTime();
-  if (Number.isNaN(ms)) {
-    return '';
-  }
-  const minutes = Math.floor(ms / 60000);
-  if (minutes < 1) {
-    return 'just now';
-  }
-  if (minutes < 60) {
-    return `${minutes}m`;
-  }
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) {
-    return `${hours}h`;
-  }
-  const days = Math.floor(hours / 24);
-  if (days < 7) {
-    return `${days}d`;
-  }
-  return date.toLocaleDateString([], { month: 'short', day: 'numeric' });
+  const part = (options: Intl.DateTimeFormatOptions, locale = 'en-GB'): string =>
+    date.toLocaleString(locale, { timeZone, ...options });
+  return {
+    day: part({ day: 'numeric' }),
+    month: part({ month: 'short' }),
+    when: `${part({ weekday: 'long' })}, ${part({ hour: 'numeric', minute: '2-digit', hour12: true }, 'en-US')}`,
+  };
 }
 
-export interface CitationSource {
-  kind: 'web' | 'kb';
-  label: string;
-  href: string | null;
-}
-
-/** Classify a citation as a web URL (host as label) or a KB document title. */
-export function citationSource(value: string): CitationSource {
-  if (/^https?:\/\//i.test(value)) {
+/** A web source becomes a link named after its site. A handbook source is shown as is. */
+export function source(citation: string): { label: string; href: string | null } {
+  if (/^https?:\/\//i.test(citation)) {
     try {
-      const url = new URL(value);
-      return { kind: 'web', label: url.hostname.replace(/^www\./, ''), href: value };
+      return { label: new URL(citation).hostname.replace(/^www\./, ''), href: citation };
     } catch {
-      return { kind: 'web', label: value, href: value };
+      return { label: citation, href: null };
     }
   }
-  return { kind: 'kb', label: value, href: null };
-}
-
-const ROUTE_LABELS: Record<Route, string> = {
-  crm: 'Your records',
-  rag: 'Knowledge base',
-  web_search: 'Web search',
-  direct: 'Concierge',
-};
-
-/** Display label for a route value; falls back to the raw value if unknown. */
-export function routeLabel(route: string | null): string {
-  if (route === null) {
-    return 'Refusal';
-  }
-  return ROUTE_LABELS[route as Route] ?? route;
-}
-
-/** The in-flight message shown while the router decides / a tool runs. */
-export function routingMessage(route: Route | null): string {
-  switch (route) {
-    case 'crm':
-      return 'Checking your records…';
-    case 'rag':
-      return 'Searching the knowledge base…';
-    case 'web_search':
-      return 'Searching the web…';
-    case 'direct':
-      return 'Composing a reply…';
-    default:
-      return 'Thinking…';
-  }
-}
-
-/** Coarse answer kind, used to pick the calm/cache/tool visual treatment. */
-export function answerKind(verdict: Verdict): 'refusal' | 'cache' | 'answer' {
-  switch (verdict) {
-    case 'out_of_scope':
-      return 'refusal';
-    case 'cache_hit':
-      return 'cache';
-    default:
-      return 'answer';
-  }
+  return { label: citation, href: null };
 }

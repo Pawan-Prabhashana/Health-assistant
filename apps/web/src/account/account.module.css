@@ -1,0 +1,131 @@
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+}
+
+.inline {
+  display: flex;
+  align-items: flex-end;
+  gap: 0.75rem;
+}
+
+.inline > :first-child {
+  flex: 1;
+}
+
+.inline button {
+  min-height: 3rem;
+}
+
+.code {
+  font-size: var(--title);
+  font-weight: 600;
+  letter-spacing: 0.3em;
+}
+
+.demo {
+  padding: 0.75rem 1rem;
+  border: 1.5px dashed var(--line-strong);
+  border-radius: var(--radius);
+}
+
+.demo strong {
+  font-size: var(--lead);
+  letter-spacing: 0.08em;
+}
+
+.link {
+  align-self: center;
+  padding: 0.25rem 0;
+  color: var(--ink-soft);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.link:hover {
+  color: var(--ink);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem 2.5rem;
+}
+
+.facts dt {
+  color: var(--ink-soft);
+  font-size: var(--small);
+}
+
+.facts dd {
+  margin: 0;
+  font-weight: 600;
+}
+
+.appointments {
+  max-height: 15rem;
+  margin-top: 0.625rem;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.appointments li {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  padding: 0.625rem 0;
+}
+
+.appointments li + li {
+  border-top: 1px solid var(--line);
+}
+
+.appointments li > span:last-child {
+  color: var(--ink-soft);
+  font-size: var(--small);
+}
+
+.date {
+  flex: none;
+  width: 3.25rem;
+  padding: 0.25rem 0 0.375rem;
+  border-radius: var(--radius-s);
+  background: var(--rail);
+  font-size: var(--small);
+  line-height: 1.1;
+  text-align: center;
+}
+
+.date strong {
+  display: block;
+  font-size: var(--title);
+  font-weight: 600;
+  line-height: 1.15;
+}
+
+.appointments li[data-status='scheduled'] .date {
+  background: var(--plum);
+  color: var(--on-plum);
+}
+
+.what {
+  flex: 1;
+  color: var(--ink-soft);
+  line-height: 1.35;
+}
+
+.what strong {
+  display: block;
+  color: var(--ink);
+  font-weight: 600;
+}

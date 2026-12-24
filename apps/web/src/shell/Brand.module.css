@@ -1,0 +1,13 @@
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  font-size: 1.375rem;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.sinhala {
+  color: var(--ink-soft);
+  font-weight: 500;
+}

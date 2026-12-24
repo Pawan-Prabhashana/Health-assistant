@@ -1,0 +1,9 @@
+.fallback {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 1rem;
+  min-height: 100dvh;
+  padding: 2rem 1.25rem;
+  text-align: center;
+}

@@ -1,30 +1,11 @@
-/*
- * Global base styles: a light reset, sensible document defaults, typography,
- * and shared primitives (buttons, inputs, badges, focus rings, visually-hidden
- * helper). Component-specific styling lives in co-located CSS modules; this file
- * holds only what is genuinely global.
- */
-
-@import './tokens.css';
-
 *,
 *::before,
 *::after {
   box-sizing: border-box;
 }
 
-/* Keep native form controls, scrollbars, and the canvas in step with the theme,
- * including the explicit toggle. */
-:root {
-  color-scheme: light;
-}
-:root[data-theme='dark'] {
-  color-scheme: dark;
-}
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme='light']) {
-    color-scheme: dark;
-  }
+* {
+  margin: 0;
 }
 
 html,
@@ -34,213 +15,68 @@ body,
 }
 
 body {
-  margin: 0;
-  background: var(--color-bg);
-  color: var(--color-ink);
-  font-family: var(--font-sans);
-  font-size: var(--text-base);
-  line-height: var(--leading-normal);
-  letter-spacing: var(--tracking-tight);
+  background: var(--ground);
+  color: var(--ink);
+  font: 450 var(--body) / 1.55 var(--font);
   -webkit-font-smoothing: antialiased;
-  text-rendering: optimizelegibility;
 }
 
-h1,
-h2,
-h3,
-h4,
-p {
-  margin: 0;
-}
-
-button {
-  font: inherit;
-  cursor: pointer;
-}
-
+button,
 input,
-textarea,
-select {
+textarea {
   font: inherit;
   color: inherit;
 }
 
-a {
-  color: var(--color-primary);
-}
-
-/* A single, consistent focus ring for keyboard users across the app. */
-:focus-visible {
-  outline: 2px solid var(--color-focus);
-  outline-offset: 2px;
-  border-radius: var(--radius-sm);
-}
-
-/* Screen-reader-only content that remains in the accessibility tree. */
-.sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  margin: -1px;
-  overflow: hidden;
-  clip: rect(0, 0, 0, 0);
-  white-space: nowrap;
+button {
+  background: none;
   border: 0;
+  padding: 0;
+  text-align: inherit;
+  cursor: pointer;
 }
 
-/* Shared button primitives, opted into via className. */
-.btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-2);
-  padding: var(--space-2) var(--space-4);
-  border: 1px solid transparent;
-  border-radius: var(--radius-md);
-  font-size: var(--text-sm);
-  font-weight: 600;
-  line-height: 1;
-  transition:
-    background-color 0.15s ease,
-    border-color 0.15s ease,
-    color 0.15s ease,
-    opacity 0.15s ease;
-}
-
-.btn:disabled {
-  opacity: 0.55;
+button:disabled {
   cursor: not-allowed;
 }
 
-.btn {
-  transition:
-    background-color var(--motion-fast) var(--ease-standard),
-    border-color var(--motion-fast) var(--ease-standard),
-    color var(--motion-fast) var(--ease-standard),
-    transform var(--motion-fast) var(--ease-standard),
-    opacity var(--motion-fast) var(--ease-standard);
+a {
+  color: var(--accent-ink);
 }
 
-.btn:not(:disabled):active {
-  transform: translateY(1px);
-}
-
-.btn--primary {
-  background: var(--color-primary);
-  color: var(--color-primary-ink);
-  box-shadow: var(--shadow-xs);
-}
-
-.btn--primary:not(:disabled):hover {
-  background: var(--color-primary-hover);
-}
-
-.btn--ghost {
-  background: transparent;
-  color: var(--color-ink-muted);
-  border-color: var(--color-border);
-}
-
-.btn--ghost:not(:disabled):hover {
-  background: var(--color-surface-muted);
-  color: var(--color-ink);
-}
-
-.btn--danger {
-  background: transparent;
-  color: var(--color-danger);
-  border-color: var(--color-border);
-}
-
-.btn--danger:not(:disabled):hover {
-  background: var(--color-danger-soft);
-  border-color: var(--color-danger);
-}
-
-.field-label {
-  display: block;
-  font-size: var(--text-sm);
+h1,
+h2,
+h3 {
   font-weight: 600;
-  color: var(--color-ink-muted);
-  margin-bottom: var(--space-2);
+  line-height: 1.2;
+  text-wrap: balance;
 }
 
-.text-input {
-  width: 100%;
-  padding: var(--space-3) var(--space-3);
-  background: var(--color-surface);
-  border: 1px solid var(--color-border-strong);
-  border-radius: var(--radius-md);
-  color: var(--color-ink);
+:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
 }
 
-.text-input {
-  transition:
-    border-color var(--motion-fast) var(--ease-standard),
-    box-shadow var(--motion-fast) var(--ease-standard);
+::selection {
+  background: var(--accent);
+  color: #fff;
 }
 
-.text-input:focus-visible {
-  outline: none;
-  border-color: var(--color-primary);
-  box-shadow: 0 0 0 3px var(--color-primary-soft);
-}
-
-.text-input::placeholder {
-  color: var(--color-ink-subtle);
-}
-
-/* Shared motion keyframes used across modules. */
-@keyframes rise-in {
-  from {
-    opacity: 0;
-    transform: translateY(6px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-@keyframes fade-in {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
-}
-
-@keyframes shimmer {
-  from {
-    background-position: -200% 0;
-  }
-  to {
-    background-position: 200% 0;
-  }
-}
-
-/* A reusable skeleton block for loading states. */
-.skeleton {
-  background: linear-gradient(
-    90deg,
-    var(--color-surface-muted) 25%,
-    var(--color-border) 37%,
-    var(--color-surface-muted) 63%
-  );
-  background-size: 200% 100%;
-  animation: shimmer 1.4s ease-in-out infinite;
-  border-radius: var(--radius-sm);
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
   *::after {
-    animation-duration: 0.001ms !important;
+    animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
-    transition-duration: 0.001ms !important;
-    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
   }
 }
