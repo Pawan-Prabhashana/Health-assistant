@@ -1,4 +1,7 @@
+/* Clipped, so that nothing inside can make the page itself scroll. */
 .app {
+  position: relative;
+  overflow: clip;
   display: flex;
   height: 100dvh;
 }

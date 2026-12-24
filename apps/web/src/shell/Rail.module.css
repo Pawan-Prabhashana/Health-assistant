@@ -22,6 +22,7 @@
 }
 
 .list {
+  position: relative;
   flex: 1;
   min-height: 0;
   margin: 0 -0.5rem;
