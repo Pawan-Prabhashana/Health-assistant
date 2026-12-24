@@ -8,6 +8,7 @@ from httpx import ASGITransport, AsyncClient
 from sahana_api.config import ModelPrice, Settings
 from sahana_api.llm.base import ProviderNotConfiguredError, Role
 from sahana_api.llm.fake import FakeChatModel
+from sahana_api.llm.fallback import FallbackChatModel
 from sahana_api.llm.health import make_llm_check
 from sahana_api.llm.provider import ProviderClient
 from sahana_api.llm.registry import ModelRegistry, build_model_registry
@@ -46,15 +47,23 @@ def test_missing_role_raises() -> None:
         registry.get_model("guardrail")
 
 
-def test_live_registry_builds_only_configured_roles() -> None:
-    # Groq key present, OpenRouter key absent → synth is unavailable.
-    settings = Settings(llm_mode="live", groq_api_key="groq-key", openrouter_api_key=None)
+def test_a_groq_key_alone_is_enough() -> None:
+    settings = Settings(groq_api_key="groq-key", openrouter_api_key=None)
+    assert settings.resolved_llm_mode == "live"
     registry = build_model_registry(settings)
 
+    guardrail, synth = registry.get_model("guardrail"), registry.get_model("synth")
+    assert isinstance(guardrail, FallbackChatModel)
+    assert (guardrail.model, guardrail.backup.model) == ("openai/gpt-oss-20b", "qwen/qwen3.8-27b")
+    assert isinstance(synth, ProviderClient)
+    assert synth.model == "qwen/qwen3.8-27b"
+
+
+def test_without_a_backup_only_configured_roles_exist() -> None:
+    settings = Settings(llm_mode="live", groq_api_key="g", backup_model=None)
+    registry = build_model_registry(settings)
     assert registry.configured_roles() == frozenset({"guardrail", "router"})
-    guardrail = registry.get_model("guardrail")
-    assert isinstance(guardrail, ProviderClient)
-    assert guardrail.model == settings.guardrail_model
+    assert isinstance(registry.get_model("guardrail"), ProviderClient)
 
 
 async def test_live_registry_closes_clients() -> None:
@@ -81,7 +90,7 @@ async def test_llm_check_fake_is_ready() -> None:
 
 async def test_llm_check_reports_missing_config() -> None:
     result = await make_llm_check(
-        Settings(llm_mode="live", groq_api_key=None, openrouter_api_key=None)
+        Settings(llm_mode="live", groq_api_key=None, openrouter_api_key=None, backup_model=None)
     )()
     assert result.ok is False
     assert result.detail is not None

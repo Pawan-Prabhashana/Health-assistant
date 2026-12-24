@@ -58,3 +58,7 @@ SEARCH_UNAVAILABLE = (
     "I can't look up live information, such as traffic, right now. A maps app will have the "
     "latest road conditions, and the hospital can help with anything else."
 )
+DEMO_ENGLISH_ONLY = (
+    "This is demo mode, which understands English only. Please ask in English. With AI models "
+    "turned on, you can use Sinhala and Tamil too."
+)

@@ -20,6 +20,7 @@ from sahana_api.models.appointment import Appointment
 from sahana_api.repositories.appointments import AppointmentRepository
 from sahana_api.repositories.patients import PatientRepository
 from sahana_api.tools.prompts import RECORDS_UNAVAILABLE, SIGN_IN_REQUIRED
+from sahana_api.translations import appointment_sentence
 
 _logger = get_logger("sahana_api.tools.crm")
 
@@ -28,21 +29,6 @@ _COLUMNS = ["Patient ID", "Name", "Status", "Next Appt"]
 
 def _clock(value: datetime.datetime) -> str:
     return value.strftime("%I:%M %p").lstrip("0")
-
-
-def _describe(appointment: Appointment | None, now: datetime.datetime, zone: ZoneInfo) -> str:
-    """Answer "do I have an appointment?" in one or two sentences."""
-    if appointment is None:
-        return "You have no upcoming appointments on record."
-    when = appointment.scheduled_for.astimezone(zone)
-    days = (when.date() - now.astimezone(zone).date()).days
-    if days == 0:
-        return f"You have a {appointment.department} appointment today at {_clock(when)}."
-    day = "tomorrow" if days == 1 else f"on {when.strftime('%A')} {when.day} {when.strftime('%B')}"
-    return (
-        "You have nothing else booked today. Your next appointment is "
-        f"{appointment.department} {day} at {_clock(when)}."
-    )
 
 
 def _cell(appointment: Appointment | None, zone: ZoneInfo) -> str:
@@ -95,7 +81,14 @@ class CrmTool:
         )
         return ToolResult(
             route=Route.CRM,
-            payload=_describe(appointment, now, self._zone),
+            payload=appointment_sentence(
+                appointment.department if appointment is not None else None,
+                (appointment.scheduled_for if appointment is not None else now).astimezone(
+                    self._zone
+                ),
+                now.astimezone(self._zone).date(),
+                request.language,
+            ),
             structured=table,
             metadata={"status": "record"},
         )

@@ -22,6 +22,8 @@ GUARDRAIL_SYSTEM = (
     "'Is there traffic near the hospital?' -> in_scope true, emergency false\n"
     "'Who is the president of the USA?' -> in_scope false, emergency false\n"
     "'Write me a poem' -> in_scope false, emergency false\n"
+    "'මගේ ඊළඟ හමුවීම කවදාද?' -> in_scope true, emergency false\n"
+    "'ඇමරිකාවේ ජනාධිපති කවුද?' -> in_scope false, emergency false\n"
     "'My son is having a fit' -> in_scope true, emergency true"
 )
 
@@ -43,6 +45,8 @@ ROUTER_SYSTEM = (
     "'What are the visiting hours?' -> rag\n"
     "'How is a skin inspection done?' -> rag\n"
     "'Do I have an appointment today?' -> crm\n"
+    "'මගේ ඊළඟ හමුවීම කවදාද?' -> crm\n"
+    "'எனது அடுத்த சந்திப்பு எப்போது?' -> crm\n"
     "'How do I book an appointment?' -> rag\n"
     "'When does the pharmacy open?' -> rag\n"
     "'Is there traffic to the hospital?' -> web_search\n"

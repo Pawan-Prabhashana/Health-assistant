@@ -29,7 +29,9 @@ from sahana_api.llm.base import (
     TextDelta,
     Usage,
 )
-from sahana_api.text import content_words, words
+from sahana_api.text import content_words, language_of, words
+from sahana_api.tools.prompts import DEMO_ENGLISH_ONLY
+from sahana_api.translations import translate
 
 _WORD_DELAY_SECONDS = 0.018
 _MAX_SENTENCES = 3
@@ -106,6 +108,7 @@ def _classify_scope(messages: Sequence[Message]) -> dict[str, Any]:
     text = _last_user_text(messages)
     in_scope = (
         _is_small_talk(text)
+        or language_of(text) != "en"
         or _asks_for_own_record(text)
         or bool(_CHANGE_REQUEST.search(text) and _OWN_RECORD.search(text))
         or bool(_LIVE_INFO.search(text))
@@ -122,7 +125,7 @@ def _classify_scope(messages: Sequence[Message]) -> dict[str, Any]:
 def _choose_route(messages: Sequence[Message]) -> dict[str, Any]:
     text = _last_user_text(messages)
     route = "rag"
-    if _is_small_talk(text):
+    if _is_small_talk(text) or language_of(text) != "en":
         route = "direct"
     elif _asks_for_own_record(text):
         route = "crm"
@@ -213,6 +216,9 @@ def _reply(messages: Sequence[Message]) -> str:
     question, separator, context = prompt.partition("\n\nContext:\n")
     if separator:
         return _quote_handbook(question.removeprefix("Question:\n"), context)
+    language = language_of(prompt)
+    if language != "en":
+        return translate(DEMO_ENGLISH_ONLY, language)
     if any(token in {"thanks", "thank", "bye", "goodbye"} for token in words(prompt)):
         return _THANKS
     return _GREETING

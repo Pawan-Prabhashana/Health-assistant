@@ -47,7 +47,8 @@ written.
    - **Web** searches with Tavily. Without a key, the handbook is tried instead.
    - **Small talk** needs no lookup.
 5. **Answer.** `gemini-3.5-flash-lite` writes from the tool's result only, in the language of the
-   question. Sources are attached by code.
+   question. Sources are attached by code. Replies that no model writes, such as emergencies and
+   appointments, are kept in Sinhala, Tamil, and English.
 6. **Save.** Both messages are stored, then the summary and cache are updated in the background. If
    the reader leaves mid-reply, the part that was written is kept and marked incomplete.
 
@@ -66,7 +67,8 @@ handbook detects a change of model, rebuilds the collection, and empties the cac
 
 | Failure | Effect |
 | --- | --- |
-| Any model is down | Emergencies still work. Other questions get a clear 503, and nothing is saved |
+| A model fails, or its account has no credit or quota | A backup model on Groq takes over at once, and the first is tried again later |
+| The backup fails too | Emergencies still work. Other questions get a clear 503, and nothing is saved |
 | Router fails | The handbook is used |
 | Grader fails | Ungraded passages are used, and the writer is told to say if they do not help |
 | Qdrant is down | The cache is skipped. Handbook questions say the handbook is unavailable |

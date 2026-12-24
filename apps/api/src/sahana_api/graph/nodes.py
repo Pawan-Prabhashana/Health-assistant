@@ -7,6 +7,7 @@ trace, with its own timing and no personal data.
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
+from dataclasses import replace
 from time import perf_counter
 from typing import Any
 
@@ -27,6 +28,8 @@ from sahana_api.logging import get_logger
 from sahana_api.memory.recall import SessionProvider, recall
 from sahana_api.memory.types import MemoryContext, memory_to_messages
 from sahana_api.repositories.patients import PatientRepository
+from sahana_api.text import language_of
+from sahana_api.translations import translate
 
 _logger = get_logger("sahana_api.graph")
 
@@ -183,7 +186,8 @@ def make_refusal_node(refusal_message: str) -> Node:
     """Serve the templated refusal. No model, no tools."""
 
     async def refusal_node(state: GraphState) -> GraphState:
-        return {"answer": refusal_message, "trace": [TraceEntry("refusal")]}
+        answer = translate(refusal_message, language_of(state["question"]))
+        return {"answer": answer, "trace": [TraceEntry("refusal")]}
 
     return refusal_node
 
@@ -194,7 +198,8 @@ def make_emergency_node() -> Node:
     async def emergency_node(state: GraphState) -> GraphState:
         alert = state.get("alert") or Alert.MEDICAL
         entry = TraceEntry("emergency", {"alert": alert.value})
-        return {"answer": message_for(alert), "trace": [entry]}
+        answer = translate(message_for(alert), language_of(state["question"]))
+        return {"answer": answer, "trace": [entry]}
 
     return emergency_node
 
@@ -228,7 +233,10 @@ def make_tool_node(tools: ToolRegistry, fallback_route: Route) -> Node:
             session_id=state["context"].session_id,
             patient_id=state.get("resolved_patient_id"),
         )
-        result = await tools.get(route).run(ToolRequest(question, context))
+        language = language_of(state["question"])
+        result = await tools.get(route).run(ToolRequest(question, context, language))
+        # Only fixed replies are in the catalogue, so passages pass through unchanged.
+        result = replace(result, payload=translate(result.payload, language))
         entry = TraceEntry(
             "tool",
             {

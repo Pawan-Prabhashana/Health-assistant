@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import re
+from typing import Literal
+
+Language = Literal["en", "si", "ta"]
 
 _WORD = re.compile(r"[^\W_]+", re.UNICODE)
 
@@ -38,6 +41,15 @@ husband wife partner
 _CANONICAL = {
     word: line.split()[0] for line in _SYNONYM_TEXT.strip().splitlines() for word in line.split()
 }
+
+
+def language_of(text: str) -> Language:
+    """Tell Sinhala and Tamil script from everything else, which is treated as English."""
+    sinhala = len(re.findall(r"[\u0D80-\u0DFF]", text))
+    tamil = len(re.findall(r"[\u0B80-\u0BFF]", text))
+    if sinhala == tamil == 0:
+        return "en"
+    return "si" if sinhala >= tamil else "ta"
 
 
 def words(text: str) -> list[str]:

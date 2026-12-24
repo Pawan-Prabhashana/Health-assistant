@@ -39,7 +39,9 @@ def is_transient(exc: BaseException) -> bool:
     if isinstance(exc, APITimeoutError | APIConnectionError | RateLimitError):
         return True
     if isinstance(exc, APIStatusError):
-        return exc.status_code >= 500
+        # Groq answers 400 with this code when its model wrote broken JSON. Asking
+        # again usually works, so it is not a fault in the request.
+        return exc.status_code >= 500 or exc.code == "json_validate_failed"
     return False
 
 

@@ -18,7 +18,7 @@ the handbook were separate, and leaving one out looked like a broken app.
 - **Demo mode replaces only the language model.** Sign-in, routing, retrieval, caching, and
   streaming are real. The stand-in matches keywords and quotes the handbook word for word, so it
   cannot make anything up. The interface labels it.
-- **`auto` settings.** With both model keys present the app uses the real models, without any
+- **`auto` settings.** With a Groq key present the app uses the real models, without any
   other change. A local OpenAI-compatible server such as Ollama works through the same settings.
 - **The embedding model is part of the image**, so a container starts with no downloads.
 

@@ -19,7 +19,8 @@
 | `port is already allocated` | `SAHANA_HTTP_PORT=8090 docker compose up -d`, then open port 8090 |
 | `setup` exited with another number | `docker compose logs setup` shows the reason |
 | The page loads but says the assistant is not available | Open **About this assistant** to see which service is down |
-| "Demo" is still shown after adding keys | Both keys are needed. Then run `docker compose up -d` again |
+| "Demo" is still shown after adding keys | The Groq key is needed. Then run `docker compose up -d` again |
+| "The assistant is not available right now" | `docker compose logs api \| grep llm` shows the provider's status: 402 is no credit, 429 is out of quota, 401 is a wrong key |
 
 ## Production
 
@@ -71,7 +72,7 @@ To follow one request, take `X-Request-ID` from the response and search the logs
 
 - Rate limits are counted in memory, so run one api replica or move them to a shared store first.
 - Model names change. When a provider retires one, set `SAHANA_GUARDRAIL_MODEL`,
-  `SAHANA_ROUTER_MODEL`, or `SAHANA_SYNTH_MODEL`; no rebuild is needed.
+  `SAHANA_ROUTER_MODEL`, `SAHANA_SYNTH_MODEL`, or `SAHANA_BACKUP_MODEL`; no rebuild is needed.
 
 ## Before real patients
 

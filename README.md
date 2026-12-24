@@ -37,18 +37,23 @@ creates a new patient.
 
 ### Turn on real AI
 
-Without keys Sahana runs in **demo mode**: everything is real except the language model, which is
+Without a key Sahana runs in **demo mode**: everything is real except the language model, which is
 replaced by keyword matching that quotes the handbook. For real conversation, including Sinhala and
-Tamil, get a key from [Groq](https://console.groq.com/keys) and one from
-[OpenRouter](https://openrouter.ai/keys), then:
+Tamil, get a free key from [Groq](https://console.groq.com/keys), then:
 
 ```bash
-cp .env.example .env     # put both keys in this file
+cp .env.example .env     # put the key after SAHANA_GROQ_API_KEY=
 docker compose up -d
 ```
 
-The **Demo** label disappears when it worked. `.env.example` also shows how to use a model on your
-own machine through Ollama.
+The **Demo** label disappears when it worked. Two more keys are optional:
+
+- [OpenRouter](https://openrouter.ai/keys) lets Gemini write the answers, which reads better in
+  Sinhala and Tamil. The account needs credit. Without it, a Groq model writes them.
+- [Tavily](https://app.tavily.com) turns on live web search.
+
+Groq's free plan has small limits per minute and per day, so expect a pause if you ask many questions
+quickly. `.env.example` also shows how to use a model on your own machine through Ollama.
 
 ## How it works
 

@@ -83,6 +83,16 @@ async def test_the_questions_from_the_brief(ask: Ask) -> None:
     assert (traffic.route, traffic.answer) == ("web_search", SEARCH_UNAVAILABLE)
 
 
+async def test_demo_mode_says_it_reads_only_english(ask: Ask) -> None:
+    reply = await ask("මගේ ඊළඟ හමුවීම කවදාද?")
+    assert reply.verdict.value == "proceed"
+    assert "ඉංග්‍රීසි" in reply.answer
+
+
+async def test_opening_hours_from_the_brief(ask: Ask) -> None:
+    assert "11:00 to 13:00" in (await ask("What are the opening hours?")).answer
+
+
 @pytest.mark.parametrize(
     "question",
     ["Who is the president of the USA?", "What is the weather in Paris?", "Write me a poem"],

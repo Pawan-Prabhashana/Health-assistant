@@ -28,7 +28,7 @@ def make_llm_check(settings: Settings) -> DependencyCheck:
             missing.append("guardrail_model")
         if not settings.router_model:
             missing.append("router_model")
-        if settings.openrouter_api_key is None:
+        if settings.openrouter_api_key is None and settings.backup_model is None:
             missing.append("openrouter_api_key")
         if not settings.synth_model:
             missing.append("synth_model")

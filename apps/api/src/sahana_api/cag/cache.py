@@ -23,7 +23,7 @@ from qdrant_client.models import PointStruct
 
 from sahana_api.embeddings.base import Embedder
 from sahana_api.logging import get_logger
-from sahana_api.text import content_words
+from sahana_api.text import content_words, language_of
 from sahana_api.vector.collections import ensure_collection
 
 _logger = get_logger("sahana_api.cag")
@@ -40,8 +40,23 @@ _HIT_COUNT = "hit_count"
 
 # Phone and identity numbers, record numbers, email addresses, self-introductions.
 _PERSONAL = re.compile(
-    r"\d[\d\s-]{6,}\d|\bP-\d{3,}\b|\S+@\S+\.\S+|\bmy name is\b|\bi am called\b", re.IGNORECASE
+    r"\d[\d\s-]{6,}\d|\bP-\d{3,}\b|\S+@\S+\.\S+|\bmy name is\b|\bi am called\b"
+    r"|\bmy (?:\w+ ){0,2}(?:appointments?|bookings?|records?|results?|status|bill)\b",
+    re.IGNORECASE,
 )
+
+
+def is_shareable(question: str) -> bool:
+    """Whether one caller's answer to ``question`` could suit another.
+
+    The local embedding model reads English only. It scores unrelated Sinhala or
+    Tamil sentences as identical, so those questions never use the cache.
+    """
+    return (
+        language_of(question) == "en"
+        and not _PERSONAL.search(question)
+        and bool(content_words(question))
+    )
 
 
 @dataclass(frozen=True)
@@ -117,8 +132,8 @@ class CagCache:
         if route not in self._cacheable_routes:
             _logger.info("cag.store.rejected", reason="route", route=route)
             return False
-        if _PERSONAL.search(question) or not content_words(question):
-            _logger.info("cag.store.rejected", reason="personal_or_empty")
+        if not is_shareable(question):
+            _logger.info("cag.store.rejected", reason="not_shareable")
             return False
 
         await self._ensure_collection()
@@ -167,6 +182,8 @@ class CagCache:
 
         The cache only makes answers faster, so any failure here is a miss.
         """
+        if not is_shareable(question):
+            return None
         try:
             await self._ensure_collection()
             vector = (await self._embedder.embed([question]))[0]

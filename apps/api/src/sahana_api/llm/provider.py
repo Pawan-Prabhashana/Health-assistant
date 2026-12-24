@@ -12,8 +12,8 @@ import json
 from collections.abc import AsyncIterator, Sequence
 from time import perf_counter
 
-from openai import AsyncOpenAI, omit
-from openai.types.chat import ChatCompletion, ChatCompletionMessageParam
+from openai import AsyncOpenAI, AsyncStream, omit
+from openai.types.chat import ChatCompletion, ChatCompletionChunk, ChatCompletionMessageParam
 from openai.types.shared_params import ResponseFormatJSONObject
 from pydantic import BaseModel, ValidationError
 
@@ -92,7 +92,8 @@ class ProviderClient(ChatModel):
         self._timeout = timeout
         self._repair_attempts = repair_attempts
         self._extra_headers = extra_headers
-        self._reasoning_effort = reasoning_effort
+        # Not in the SDK's own signature for every value that the providers accept.
+        self._extra_body = {"reasoning_effort": reasoning_effort} if reasoning_effort else None
         self._policy = RetryPolicy(max_retries=max_retries)
         self._client = AsyncOpenAI(
             api_key=api_key,
@@ -129,7 +130,7 @@ class ProviderClient(ChatModel):
                 temperature=temperature,
                 max_tokens=max_tokens if max_tokens is not None else omit,
                 response_format=_JSON_FORMAT if json_mode else omit,
-                reasoning_effort=self._reasoning_effort or omit,
+                extra_body=self._extra_body,
                 extra_headers=self._extra_headers,
             )
 
@@ -232,16 +233,26 @@ class ProviderClient(ChatModel):
         temperature: float = 0.2,
         max_tokens: int | None = None,
     ) -> AsyncIterator[StreamEvent]:
-        """Yield deltas then usage. Streams are not retried (a partial stream is unsafe)."""
+        """Yield deltas then usage.
+
+        Only opening the stream is retried. Once text has arrived a retry would repeat it.
+        """
         started = perf_counter()
-        stream = await self._client.chat.completions.create(
-            model=self._model,
-            messages=self._params(messages),
-            temperature=temperature,
-            max_tokens=max_tokens if max_tokens is not None else omit,
-            stream=True,
-            stream_options={"include_usage": True},
-            extra_headers=self._extra_headers,
+
+        async def _open() -> AsyncStream[ChatCompletionChunk]:
+            return await self._client.chat.completions.create(
+                model=self._model,
+                messages=self._params(messages),
+                temperature=temperature,
+                max_tokens=max_tokens if max_tokens is not None else omit,
+                stream=True,
+                stream_options={"include_usage": True},
+                extra_body=self._extra_body,
+                extra_headers=self._extra_headers,
+            )
+
+        stream = await run_with_policy(
+            _open, policy=self._policy, timeout=self._timeout, event=f"llm.{self._role}.stream"
         )
         raw_usage = None
         deltas = 0

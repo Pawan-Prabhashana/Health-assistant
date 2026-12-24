@@ -25,3 +25,4 @@ changes gets a new record, and the old one keeps a note pointing to it.
 | [0018](0018-safety-screen-and-shared-history.md) | Safety screen, shared history, and records without a model |
 | [0019](0019-demo-mode-and-local-stack.md) | Demo mode and a one-command local stack |
 | [0020](0020-trilingual-wayfinding-interface.md) | A trilingual wayfinding interface |
+| [0021](0021-backup-model.md) | A backup model for every role |

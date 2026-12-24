@@ -91,12 +91,17 @@ async def test_similar_but_different_questions_are_not_served(
         ("My number is 077 123 4567, when can I visit?", "rag"),
         ("My name is Nimal, when are visiting hours?", "rag"),
         ("Is P-10023 allowed visitors?", "rag"),
+        ("When is my next appointment?", "rag"),
+        ("රෝගීන් බලන්න එන්න පුළුවන් කීයටද?", "rag"),
+        ("எனது அடுத்த சந்திப்பு எப்போது?", "rag"),
     ],
 )
 async def test_personal_or_unlisted_answers_are_refused(
     cache: CagCache, question: str, route: str
 ) -> None:
     assert await cache.store(question, "answer", route) is False
+    if route == "rag":
+        assert await cache.peek(question) is None
 
 
 @pytest.mark.qdrant

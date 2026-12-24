@@ -13,6 +13,7 @@ from typing import Any, Protocol, runtime_checkable
 from sahana_api.graph.context import RequestContext, StructuredTable
 from sahana_api.graph.schemas import Route
 from sahana_api.llm.base import Message, Usage
+from sahana_api.text import Language
 
 
 class ToolNotRegisteredError(KeyError):
@@ -25,6 +26,8 @@ class ToolRequest:
 
     question: str
     context: RequestContext
+    # The language the caller wrote in. The question itself may have been translated.
+    language: Language = "en"
 
 
 @dataclass(frozen=True)

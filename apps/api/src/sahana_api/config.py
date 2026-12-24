@@ -25,9 +25,12 @@ SearchMode = Literal["auto", "live", "off", "fake"]
 ResolvedSearchMode = Literal["live", "off", "fake"]
 
 EmbedderName = Literal["openai", "local"]
-ReasoningEffort = Literal["low", "medium", "high"]
+ReasoningEffort = Literal["none", "low", "medium", "high"]
 
 MIN_SECRET_CHARS = 32
+
+
+DEFAULT_REFUSAL = "I'm sorry, but I can only answer questions related to hospital services."
 
 
 class ModelPrice(BaseModel):
@@ -130,8 +133,12 @@ class Settings(BaseSettings):
     guardrail_model: str = "openai/gpt-oss-20b"
     router_model: str = "openai/gpt-oss-120b"
     synth_model: str = "google/gemini-3.5-flash-lite"
-    # Sent only to the two classifiers, which need speed rather than depth. Leave
-    # blank for a provider that rejects the parameter.
+    # A Groq model that stands in for any of the three when it fails, runs out of
+    # quota, or has no key. Groq counts usage per model, so this one has its own.
+    # It must be able to write Sinhala and Tamil, which the gpt-oss models cannot.
+    backup_model: str | None = "qwen/qwen3.8-27b"
+    backup_reasoning_effort: ReasoningEffort | None = "none"
+    # Sent only to the two classifiers, which need speed rather than depth.
     classifier_reasoning_effort: ReasoningEffort | None = "low"
     llm_timeout_seconds: float = 15.0
     llm_max_retries: int = 2
@@ -144,9 +151,7 @@ class Settings(BaseSettings):
     router_min_confidence: float = 0.5
     router_fallback_route: Literal["crm", "rag", "direct", "web_search"] = "rag"
     cag_route_match_policy: Literal["any_allowlisted", "match_router"] = "any_allowlisted"
-    refusal_message: str = (
-        "I'm sorry, but I can only answer questions related to hospital services."
-    )
+    refusal_message: str = DEFAULT_REFUSAL
 
     # -- Retrieval grading and web search (see ADR 0011) -------------------
     rag_top_k: int = 4
@@ -238,7 +243,7 @@ class Settings(BaseSettings):
         """The mode actually in use once "auto" is resolved against the keys."""
         if self.llm_mode != "auto":
             return self.llm_mode
-        return "live" if self.groq_api_key and self.openrouter_api_key else "demo"
+        return "live" if self.groq_api_key else "demo"
 
     @property
     def resolved_tavily_mode(self) -> ResolvedSearchMode:
