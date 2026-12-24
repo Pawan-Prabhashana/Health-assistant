@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import uuid
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request, Response, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from sahana_api.auth.principal import CurrentPrincipal, Principal
 from sahana_api.cag.cache import CagCache
 from sahana_api.chat.service import (
     persist_turn,
@@ -38,13 +39,15 @@ from sahana_api.schemas.chat import (
 )
 from sahana_api.schemas.common import DEFAULT_LIMIT, MAX_LIMIT, ErrorEnvelope
 
-router = APIRouter(prefix="/chat", tags=["chat"])
+router = APIRouter(
+    prefix="/chat",
+    tags=["chat"],
+    responses={status.HTTP_401_UNAUTHORIZED: {"model": ErrorEnvelope}},
+)
 
 SessionDep = Annotated[AsyncSession, Depends(get_session)]
 
-_NOT_FOUND: dict[int | str, dict[str, object]] = {
-    status.HTTP_404_NOT_FOUND: {"model": ErrorEnvelope}
-}
+_NOT_FOUND: dict[int | str, dict[str, Any]] = {status.HTTP_404_NOT_FOUND: {"model": ErrorEnvelope}}
 
 
 def _pipeline(request: Request) -> CompiledPipeline:
@@ -83,34 +86,41 @@ def _summary_model(request: Request, settings: Settings) -> ChatModel | None:
         return None
 
 
-async def _enforce_rate_limit(request: Request, phone: str | None) -> None:
-    """Apply the chat rate limit, keyed by identity then IP."""
-    limiter: RateLimiter | None = request.app.state.rate_limiter
-    if limiter is not None:
-        await limiter.enforce(request, phone)
+async def _authorize_turn(
+    request: Request, session: AsyncSession, session_id: uuid.UUID, principal: Principal
+) -> None:
+    """Rate-limit the caller and confirm they own the thread, then free the connection."""
+    limiter: RateLimiter = request.app.state.rate_limiter
+    await limiter.enforce_chat(principal.rate_limit_key)
+    await _require_owned(session, session_id, principal)
+    # A model can take seconds to answer, so do not hold a connection meanwhile.
+    await session.commit()
 
 
-async def _require_session(session: AsyncSession, session_id: uuid.UUID) -> None:
-    if await SessionRepository(session).get_by_id(session_id) is None:
+async def _require_owned(
+    session: AsyncSession, session_id: uuid.UUID, principal: Principal
+) -> None:
+    if await SessionRepository(session).get_owned(session_id, principal) is None:
         raise NotFoundError("session")
 
 
 @router.post(
-    "",
-    response_model=ChatResponse,
-    responses=_NOT_FOUND,
-    summary="One synchronous chat turn",
+    "", response_model=ChatResponse, responses=_NOT_FOUND, summary="One synchronous chat turn"
 )
 async def chat(
-    payload: ChatRequest, request: Request, session: SessionDep, background: BackgroundTasks
+    payload: ChatRequest,
+    request: Request,
+    principal: CurrentPrincipal,
+    session: SessionDep,
+    background: BackgroundTasks,
 ) -> ChatResponse:
-    """Run the pipeline, persist the turn, close the CAG loop, and return the result."""
-    await _enforce_rate_limit(request, payload.phone)
-    await _require_session(session, payload.session_id)
+    """Run the pipeline, save the turn, and return the result."""
+    await _authorize_turn(request, session, payload.session_id, principal)
     settings = _settings(request)
-    context = RequestContext(session_id=payload.session_id, phone=payload.phone)
+    context = RequestContext(session_id=payload.session_id, patient_id=principal.patient_id)
     result = await run_pipeline(_pipeline(request), payload.message, context)
     await persist_turn(session, payload.session_id, payload.message, result)
+    await session.commit()
     record_turn_metrics(result)
     schedule_cache_side_effects(background, _cag(request), settings, payload.message, result)
     schedule_memory_maintenance(
@@ -123,34 +133,32 @@ async def chat(
     return ChatResponse.from_result(result)
 
 
-@router.post("/stream", summary="One chat turn, streamed over SSE")
-async def chat_stream(payload: ChatRequest, request: Request) -> StreamingResponse:
-    """Stream the same pipeline as ``routing``/``delta``/``final``/``error`` SSE events."""
-    await _enforce_rate_limit(request, payload.phone)
-    provider = _session_provider(request)
-    if provider is None:
-        raise ServiceUnavailableError("chat streaming requires a database")
-    async with provider() as session:
-        await _require_session(session, payload.session_id)
+@router.post(
+    "/stream",
+    responses=_NOT_FOUND | {200: {"content": {"text/event-stream": {}}}},
+    response_class=StreamingResponse,
+    summary="One chat turn, streamed over SSE",
+)
+async def chat_stream(
+    payload: ChatRequest, request: Request, principal: CurrentPrincipal, session: SessionDep
+) -> StreamingResponse:
+    """Stream the same pipeline as ``routing``/``delta``/``final``/``error`` events."""
+    await _authorize_turn(request, session, payload.session_id, principal)
     settings = _settings(request)
-    context = RequestContext(session_id=payload.session_id, phone=payload.phone)
     stream = stream_chat(
         pipeline=_pipeline(request),
-        session_provider=provider,
+        session_provider=_session_provider(request),
         cag=_cag(request),
         settings=settings,
         session_id=payload.session_id,
         message=payload.message,
-        context=context,
+        context=RequestContext(session_id=payload.session_id, patient_id=principal.patient_id),
         summary_model=_summary_model(request, settings),
     )
     return StreamingResponse(
         stream,
         media_type="text/event-stream",
-        # Disable proxy buffering end to end: nginx honours ``X-Accel-Buffering:
-        # no`` to flush SSE frames as they are produced rather than at stream end,
-        # and ``Cache-Control: no-cache`` keeps intermediaries from caching the
-        # event stream. See ADR 0014.
+        # Tell nginx and any other proxy to pass each frame on as it is produced.
         headers={"X-Accel-Buffering": "no", "Cache-Control": "no-cache"},
     )
 
@@ -162,16 +170,19 @@ async def chat_stream(payload: ChatRequest, request: Request) -> StreamingRespon
     summary="Read a session's message history",
 )
 async def chat_history(
+    principal: CurrentPrincipal,
     session: SessionDep,
     session_id: Annotated[uuid.UUID, Query(description="Session to read.")],
     limit: Annotated[int, Query(ge=1, le=MAX_LIMIT)] = DEFAULT_LIMIT,
-    offset: Annotated[int, Query(ge=0)] = 0,
+    offset: Annotated[int, Query(ge=0, description="Messages to skip, newest first.")] = 0,
 ) -> ChatHistoryResponse:
-    """Return persisted messages for a session, oldest first, paginated."""
-    await _require_session(session, session_id)
+    """Return one page of messages, oldest first. The first page is the latest one."""
+    await _require_owned(session, session_id, principal)
     repo = MessageRepository(session)
     total = await repo.count_for_session(session_id)
-    messages = await repo.list_for_session(session_id, limit=limit, offset=offset)
+    end = max(total - offset, 0)
+    start = max(end - limit, 0)
+    messages = await repo.list_for_session(session_id, limit=end - start, offset=start)
     return ChatHistoryResponse(
         session_id=session_id,
         total=total,
@@ -187,11 +198,14 @@ async def chat_history(
 )
 async def chat_summarize(
     request: Request,
+    principal: CurrentPrincipal,
     session: SessionDep,
     session_id: Annotated[uuid.UUID, Query(description="Session to summarize.")],
 ) -> SummarizeResponse:
     """Compress the session's older turns into a bounded rolling summary."""
-    await _require_session(session, session_id)
+    limiter: RateLimiter = request.app.state.rate_limiter
+    await limiter.enforce_chat(principal.rate_limit_key)
+    await _require_owned(session, session_id, principal)
     models: ModelRegistry = request.app.state.llm
     try:
         model = models.get_model(_settings(request).summary_model_role)
@@ -210,11 +224,12 @@ async def chat_summarize(
     summary="Clear a session's short-term memory",
 )
 async def chat_clear_memory(
+    principal: CurrentPrincipal,
     session: SessionDep,
     session_id: Annotated[uuid.UUID, Query(description="Session to clear.")],
 ) -> Response:
     """Delete a session's messages and summary, keeping the session record."""
-    cleared = await SessionRepository(session).clear_memory(session_id)
+    cleared = await SessionRepository(session).clear_memory(session_id, principal)
     if not cleared:
         raise NotFoundError("session")
     return Response(status_code=status.HTTP_204_NO_CONTENT)

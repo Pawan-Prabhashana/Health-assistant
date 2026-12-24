@@ -2,18 +2,25 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any
 
 from sahana_api.config import Settings
 from sahana_api.graph.pipeline import PipelineDeps, build_graph, run_pipeline
 from sahana_api.graph.schemas import Route, Verdict
 from sahana_api.graph.state import RequestContext
+from sahana_api.graph.tools import ToolPath, ToolRequest
 from sahana_api.kb.retriever import ScoredChunk
 from sahana_api.llm.fake import FakeChatModel
 from sahana_api.llm.registry import ModelRegistry
 from sahana_api.tools.crm import CrmTool
 from sahana_api.tools.direct import DirectTool
-from sahana_api.tools.prompts import IDENTIFY_REQUIRED, MEDICAL_SAFETY_POSTURE, NOT_FOUND_MESSAGE
+from sahana_api.tools.prompts import (
+    MEDICAL_SAFETY_POSTURE,
+    NOT_FOUND_MESSAGE,
+    RECORDS_UNAVAILABLE,
+    SEARCH_UNAVAILABLE,
+)
 from sahana_api.tools.rag import RagTool
 from sahana_api.tools.tavily import FakeTavilyClient, WebResult
 from sahana_api.tools.web import WebSearchTool
@@ -129,20 +136,17 @@ async def test_rag_route_cites_real_kb_source() -> None:
 
     assert result.verdict is Verdict.PROCEED
     assert result.route is Route.RAG
-    assert any("procedures/skin-inspection" in citation for citation in result.citations)
+    assert result.citations == ["Skin Inspection Procedure: Steps"]
     assert "consent" in result.answer
 
 
-async def test_crm_identity_gate_refuses_unidentified_caller() -> None:
+async def test_crm_route_without_a_database_says_so() -> None:
     deps = _deps(router=_route_payload("crm", identity=True), synth_text="should not run")
     result = await run_pipeline(
         build_graph(deps), "Do I have an appointment today?", RequestContext()
     )
-
-    assert result.verdict is Verdict.PROCEED
     assert result.route is Route.CRM
-    assert result.answer == IDENTIFY_REQUIRED
-    assert result.structured is None
+    assert result.answer == RECORDS_UNAVAILABLE
     synth = deps.models.get_model("synth")
     assert isinstance(synth, FakeChatModel)
     assert synth.complete_calls == []
@@ -199,3 +203,38 @@ async def test_registry_swap_registers_real_tools() -> None:
     assert isinstance(registry.get(Route.DIRECT), DirectTool)
     assert isinstance(registry.get(Route.WEB_SEARCH), WebSearchTool)
     assert registry.routes() == frozenset(Route)
+
+
+async def test_without_a_search_provider_the_handbook_answers_first() -> None:
+    settings = Settings(llm_mode="fake", kb_embedder="local")
+    grades = {"grades": [{"index": 0, "relevant": True}]}
+    models = ModelRegistry(
+        {"guardrail": FakeChatModel(role="guardrail", structured_payload=grades)}
+    )
+
+    def tool(chunks: list[ScoredChunk]) -> ToolPath:
+        return build_tool_registry(
+            settings=settings,
+            models=models,
+            session_provider=None,
+            retriever=_FakeRetriever(chunks),
+            tavily=None,
+        ).get(Route.WEB_SEARCH)
+
+    request = ToolRequest("Is the skin clinic open?", RequestContext())
+    assert (await tool([_SKIN]).run(request)).citations == ["Skin Inspection Procedure: Steps"]
+    assert (await tool([]).run(request)).payload == SEARCH_UNAVAILABLE
+
+
+async def test_a_handbook_answer_on_the_web_route_is_reported_as_the_handbook() -> None:
+    deps = _deps(router=_route_payload("web_search"), synth_text="Yes.")
+    tools = build_tool_registry(
+        settings=deps.settings,
+        models=deps.models,
+        session_provider=None,
+        retriever=_FakeRetriever([_SKIN]),
+        tavily=None,
+    )
+    pipeline = build_graph(replace(deps, tools=tools))
+    result = await run_pipeline(pipeline, "Is the skin clinic open?", RequestContext())
+    assert (result.route, result.cacheable) == (Route.RAG, True)

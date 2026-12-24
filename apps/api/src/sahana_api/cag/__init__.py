@@ -1,7 +1,7 @@
-"""CAG answer-cache primitives."""
+"""Nearest-neighbour answer cache."""
 
 from __future__ import annotations
 
-from sahana_api.cag.cache import CachedAnswer, CagCache, CagCandidate
+from sahana_api.cag.cache import CagCache, CagCandidate
 
-__all__ = ["CachedAnswer", "CagCache", "CagCandidate"]
+__all__ = ["CagCache", "CagCandidate"]

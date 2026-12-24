@@ -1,13 +1,7 @@
 """Readiness check registry.
 
-The registry is the extension point for readiness probing. Later phases register
-dependency checks (Postgres, Qdrant, LLM providers) by appending to a registry
-instance; the endpoint handler never changes. Each check is an async callable
-returning a :class:`Check`, and all registered checks run concurrently so a
-readiness probe costs one round-trip rather than the sum of its parts.
-
-In Phase 0 no checks are registered: the system has no external dependencies to
-verify yet, so readiness is trivially ``true`` with an empty check list.
+Each dependency registers an async check returning a :class:`Check`. All checks run
+concurrently, so a probe costs one round-trip rather than the sum of its parts.
 """
 
 from __future__ import annotations
@@ -18,6 +12,15 @@ from collections.abc import Awaitable, Callable
 from sahana_api.schemas.health import Check, ReadinessResponse
 
 DependencyCheck = Callable[[], Awaitable[Check]]
+
+
+def not_configured(name: str, setting: str) -> DependencyCheck:
+    """A check for a required dependency that has no configuration at all."""
+
+    async def check() -> Check:
+        return Check(name=name, ok=False, detail=f"missing config: {setting}")
+
+    return check
 
 
 class ReadinessRegistry:

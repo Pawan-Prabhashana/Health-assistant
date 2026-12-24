@@ -1,4 +1,4 @@
-"""Appointment records (CRM data read by a later phase; no REST endpoint yet)."""
+"""Appointment records."""
 
 from __future__ import annotations
 

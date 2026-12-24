@@ -1,9 +1,8 @@
 """Chat orchestration: message persistence, the CAG loop, and SSE streaming.
 
-The sync endpoint persists the turn on the request session and schedules the CAG
-side effects as FastAPI background tasks (non-blocking). The streaming endpoint
-persists after the stream completes using its own session provider, shielded so a
-client disconnect never leaves a dangling half-written record.
+The sync endpoint saves the turn and schedules its cache and memory work as
+background tasks. The streaming endpoint saves after the stream ends, shielded so a
+client disconnect cannot leave a half-written turn.
 """
 
 from __future__ import annotations
@@ -15,10 +14,12 @@ from collections.abc import AsyncIterator
 from typing import Any
 
 from fastapi import BackgroundTasks
+from openai import OpenAIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from sahana_api.cag.cache import CagCache
 from sahana_api.config import Settings
+from sahana_api.errors import ASSISTANT_UNAVAILABLE
 from sahana_api.graph.context import RequestContext
 from sahana_api.graph.pipeline import (
     CompiledPipeline,
@@ -29,13 +30,14 @@ from sahana_api.graph.pipeline import (
     stream_pipeline,
 )
 from sahana_api.graph.schemas import Verdict
-from sahana_api.llm.base import ChatModel
+from sahana_api.llm.base import ChatModel, LLMError
 from sahana_api.logging import get_logger
 from sahana_api.memory.recall import SessionProvider
 from sahana_api.memory.summarize import maybe_refresh_summary
 from sahana_api.metrics import record_error, record_turn
 from sahana_api.models.enums import MessageRole
 from sahana_api.repositories.messages import MessageRepository
+from sahana_api.repositories.sessions import SessionRepository
 from sahana_api.schemas.chat import format_sse
 
 _logger = get_logger("sahana_api.chat.service")
@@ -59,15 +61,29 @@ def _assistant_metadata(result: PipelineResult | None, *, incomplete: bool) -> d
     return metadata
 
 
+async def _save_messages(
+    session: AsyncSession,
+    session_id: uuid.UUID,
+    question: str,
+    answer: str,
+    metadata: dict[str, Any],
+) -> None:
+    repo = MessageRepository(session)
+    await repo.add(session_id, MessageRole.USER, question)
+    await repo.add(session_id, MessageRole.ASSISTANT, answer, metadata)
+    # Words said in an emergency should not become the title in a list.
+    urgent = metadata.get("verdict") == Verdict.EMERGENCY
+    await SessionRepository(session).record_activity(session_id, None if urgent else question)
+
+
 async def persist_turn(
     session: AsyncSession, session_id: uuid.UUID, user_message: str, result: PipelineResult
 ) -> None:
     """Persist the user and assistant messages for a completed sync turn."""
-    repo = MessageRepository(session)
-    await repo.add(session_id, MessageRole.USER, user_message)
-    await repo.add(
+    await _save_messages(
+        session,
         session_id,
-        MessageRole.ASSISTANT,
+        user_message,
         result.answer,
         _assistant_metadata(result, incomplete=False),
     )
@@ -76,18 +92,16 @@ async def persist_turn(
 async def _apply_cache_side_effects(
     cag: CagCache | None, settings: Settings, question: str, result: PipelineResult
 ) -> None:
-    """Record a served cache hit, or store a cacheable answer (route-gated in store)."""
+    """Record a served cache hit, or store an answer that is right for any caller."""
     if cag is None:
         return
     if result.verdict is Verdict.CACHE_HIT:
         await cag.record_hit(question)
-    elif (
-        result.verdict is Verdict.PROCEED
-        and settings.cache_store_enabled
-        and result.route is not None
-        and result.route.value in settings.cag_cacheable_routes
-    ):
-        await cag.store(question, result.answer, result.route.value)
+    elif settings.cache_store_enabled and result.cacheable and result.route is not None:
+        try:
+            await cag.store(question, result.answer, result.route.value, result.citations)
+        except Exception as exc:  # the turn is already answered
+            _logger.warning("cag.store.failed", error=type(exc).__name__)
 
 
 def schedule_cache_side_effects(
@@ -202,6 +216,10 @@ async def stream_chat(
                 elif isinstance(event, FinalEvent):
                     final = event.result
                 yield format_sse(event)
+        except (LLMError, OpenAIError) as exc:
+            _logger.warning("chat.model_unavailable", error=type(exc).__name__)
+            record_error("model_unavailable")
+            yield format_sse(ErrorEvent("assistant_unavailable", ASSISTANT_UNAVAILABLE))
         except Exception:
             _logger.exception("chat.stream.failed")
             record_error("pipeline_error")
@@ -236,11 +254,13 @@ async def _finalize_stream(
     """Persist the turn (partial if disconnected), apply CAG effects, refresh memory."""
     answer = final.answer if final is not None else "".join(pieces)
     metadata = _assistant_metadata(final, incomplete=final is None)
+    if not answer:
+        # Nothing was said before the failure or disconnect, so there is no turn to
+        # keep. The interface still shows the question with a retry button.
+        return
     if session_provider is not None:
         async with session_provider() as session:
-            repo = MessageRepository(session)
-            await repo.add(session_id, MessageRole.USER, message)
-            await repo.add(session_id, MessageRole.ASSISTANT, answer, metadata)
+            await _save_messages(session, session_id, message, answer, metadata)
             await session.commit()
     if final is not None:
         await _apply_cache_side_effects(cag, settings, message, final)

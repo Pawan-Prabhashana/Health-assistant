@@ -1,8 +1,8 @@
 """CRAG relevance grading.
 
 A cheap LLM grades the retrieved chunks for actual relevance to the question in a
-single batched structured call (not one call per chunk). Relevance — not a raw
-similarity score — decides usefulness; see ADR 0011.
+single batched structured call (not one call per chunk). Relevance decides usefulness,
+not a raw similarity score; see ADR 0011.
 """
 
 from __future__ import annotations
@@ -42,7 +42,10 @@ class RelevanceGrader:
         if self._model is None:
             return [False] * len(chunks)
 
-        listing = "\n\n".join(f"[{index}] {chunk.text}" for index, chunk in enumerate(chunks))
+        listing = "\n\n".join(
+            f"[{index}] {chunk.title}, {chunk.section}: {chunk.text}"
+            for index, chunk in enumerate(chunks)
+        )
         user = f"Question: {question}\n\nPassages:\n{listing}\n\nGrade each passage by its index."
         completion = await self._model.complete_structured(
             [Message("system", GRADER_SYSTEM), Message("user", user)],

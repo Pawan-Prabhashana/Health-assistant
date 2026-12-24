@@ -1,12 +1,9 @@
 """Graph assembly, the sync ``run_pipeline``, and the SSE ``stream_pipeline``.
 
-``build_graph`` compiles the LangGraph once (never rebuilt per call) and returns a
-:class:`CompiledPipeline` that also carries the synthesizer. The graph runs the
-five-way fan-out, the pure-logic ``decide``, and the chosen tool, leaving the tool
-result in state; synthesis (complete or stream) happens here so the same result is
-answered synchronously or streamed. ``decide`` is unchanged: it reads only the
-three classifiers. The two context nodes are added only when a ``session_provider``
-is present, so graph-shape tests without one are unaffected.
+``build_graph`` compiles the LangGraph once and returns a :class:`CompiledPipeline`
+that also carries the synthesizer. The graph runs the five-way fan-out, the pure
+``decide``, and the chosen tool. Synthesis happens here, so one tool result can be
+answered in a single response or streamed.
 """
 
 from __future__ import annotations
@@ -27,12 +24,13 @@ from sahana_api.graph.nodes import (
     make_cached_answer_node,
     make_cag_node,
     make_decide_node,
+    make_emergency_node,
     make_guardrail_node,
     make_memory_recall_node,
     make_patient_lookup_node,
     make_refusal_node,
     make_router_node,
-    make_tool_then_synth_node,
+    make_tool_node,
 )
 from sahana_api.graph.schemas import Route, Verdict
 from sahana_api.graph.state import GraphState
@@ -43,6 +41,7 @@ from sahana_api.graph.tools import (
     ToolRegistry,
     build_stub_registry,
 )
+from sahana_api.graph.turn import Turn
 from sahana_api.llm.base import Message, Usage
 from sahana_api.llm.registry import ModelRegistry
 from sahana_api.memory.recall import SessionProvider
@@ -57,7 +56,7 @@ class PipelineError(RuntimeError):
 
 @dataclass(frozen=True)
 class PipelineDeps:
-    """Everything the graph needs, injected so tests and phases can swap parts."""
+    """Everything the graph needs, injected so tests can swap parts."""
 
     models: ModelRegistry
     tools: ToolRegistry
@@ -79,6 +78,7 @@ class PipelineResult:
     usage: Usage | None
     latency_ms: float
     trace: list[TraceEntry]
+    cacheable: bool = False
 
 
 @dataclass(frozen=True)
@@ -140,11 +140,13 @@ def build_stub_deps(
 def _route_from_verdict(state: GraphState) -> str:
     """Conditional-edge dispatch from the decided verdict to a terminal."""
     verdict = state.get("verdict")
+    if verdict == Verdict.EMERGENCY:
+        return "emergency"
     if verdict == Verdict.OUT_OF_SCOPE:
         return "refusal"
     if verdict == Verdict.CACHE_HIT:
         return "cached_answer"
-    return "tool_then_synth"
+    return "tool"
 
 
 def _add_node(
@@ -162,53 +164,63 @@ def build_graph(deps: PipelineDeps) -> CompiledPipeline:
 
     _add_node(builder, "guardrail", make_guardrail_node(deps.models))
     _add_node(builder, "router", make_router_node(deps.models))
-    _add_node(builder, "cag", make_cag_node(deps.cag))
+    _add_node(builder, "cag", make_cag_node(deps.cag, deps.settings))
     _add_node(builder, "decide", make_decide_node(deps.settings))
+    _add_node(builder, "patient_lookup", make_patient_lookup_node(deps.session_provider))
+    _add_node(
+        builder,
+        "memory_recall",
+        make_memory_recall_node(deps.session_provider, deps.settings.memory_recall_turns),
+    )
+    _add_node(builder, "emergency", make_emergency_node())
     _add_node(builder, "refusal", make_refusal_node(deps.settings.refusal_message))
     _add_node(builder, "cached_answer", make_cached_answer_node())
     _add_node(
         builder,
-        "tool_then_synth",
-        make_tool_then_synth_node(deps.tools, Route(deps.settings.router_fallback_route)),
+        "tool",
+        make_tool_node(deps.tools, Route(deps.settings.router_fallback_route)),
     )
 
-    fan_out = ["guardrail", "router", "cag"]
-    if deps.session_provider is not None:
-        _add_node(builder, "patient_lookup", make_patient_lookup_node(deps.session_provider))
-        _add_node(
-            builder,
-            "memory_recall",
-            make_memory_recall_node(deps.session_provider, deps.settings.memory_recall_turns),
-        )
-        fan_out += ["patient_lookup", "memory_recall"]
-
-    for node in fan_out:
+    for node in ("guardrail", "router", "cag", "patient_lookup", "memory_recall"):
         builder.add_edge(START, node)
         builder.add_edge(node, "decide")
 
+    terminals = ("emergency", "refusal", "cached_answer", "tool")
     builder.add_conditional_edges(
-        "decide",
-        _route_from_verdict,
-        {
-            "refusal": "refusal",
-            "cached_answer": "cached_answer",
-            "tool_then_synth": "tool_then_synth",
-        },
+        "decide", _route_from_verdict, {terminal: terminal for terminal in terminals}
     )
-    for terminal in ("refusal", "cached_answer", "tool_then_synth"):
+    for terminal in terminals:
         builder.add_edge(terminal, END)
 
     return CompiledPipeline(graph=builder.compile(), synth=deps.synth, settings=deps.settings)
 
 
 async def _invoke(pipeline: CompiledPipeline, question: str, context: RequestContext) -> GraphState:
-    initial: GraphState = {"question": question, "context": context, "trace": []}
+    initial: GraphState = {
+        "question": question,
+        "context": context,
+        "turn": Turn(),
+        "trace": [],
+    }
     # ainvoke returns the final state; langgraph types it as a loose mapping.
     return cast(GraphState, await pipeline.graph.ainvoke(initial))
 
 
 def _history(final: GraphState) -> Sequence[Message]:
     return memory_to_messages(final.get("memory"))
+
+
+def _is_cacheable(final: GraphState) -> bool:
+    """Whether the answer would be right for anyone who asks the same thing.
+
+    That needs an answer grounded in the knowledge base and a question asked with
+    no conversation behind it, since a follow-up means something only in context.
+    """
+    tool_result = final.get("tool_result")
+    if tool_result is None or tool_result.metadata.get("source") != "kb":
+        return False
+    memory = final.get("memory")
+    return memory is None or memory.is_empty()
 
 
 async def run_pipeline(
@@ -247,6 +259,7 @@ async def run_pipeline(
         usage=usage,
         latency_ms=latency_ms,
         trace=trace,
+        cacheable=_is_cacheable(final),
     )
 
 
@@ -310,5 +323,6 @@ async def stream_pipeline(
             usage=usage,
             latency_ms=latency_ms,
             trace=trace,
+            cacheable=_is_cacheable(final),
         )
     )

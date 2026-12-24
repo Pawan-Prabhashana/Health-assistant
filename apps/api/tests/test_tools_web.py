@@ -10,6 +10,7 @@ import pytest
 from sahana_api.config import Settings
 from sahana_api.graph.state import RequestContext
 from sahana_api.graph.tools import ToolRequest
+from sahana_api.tools.prompts import SEARCH_UNAVAILABLE
 from sahana_api.tools.tavily import (
     FakeTavilyClient,
     LiveTavilyClient,
@@ -48,7 +49,7 @@ async def test_build_tavily_client_selects_fake() -> None:
 
 
 async def test_web_tool_cites_real_result_urls() -> None:
-    tool = WebSearchTool(FakeTavilyClient([_RESULT]), max_results=5)
+    tool = WebSearchTool(FakeTavilyClient([_RESULT]), max_results=5, hospital_name="Test Hospital")
     result = await tool.run(ToolRequest("Is there traffic to the hospital?", RequestContext()))
 
     assert result.metadata["status"] == "grounded"
@@ -57,11 +58,18 @@ async def test_web_tool_cites_real_result_urls() -> None:
     assert "https://invented.example" not in result.payload
 
 
-async def test_web_tool_empty_is_honest_not_found() -> None:
-    tool = WebSearchTool(FakeTavilyClient([]), max_results=5)
+async def test_web_tool_without_results_says_so() -> None:
+    tool = WebSearchTool(FakeTavilyClient([]), max_results=5, hospital_name="Test Hospital")
     result = await tool.run(ToolRequest("traffic?", RequestContext()))
-    assert result.metadata["status"] == "not_found"
+    assert result.metadata["status"] == "unavailable"
     assert result.citations == []
+
+
+async def test_web_tool_is_off_without_a_key() -> None:
+    assert build_tavily_client(Settings(tavily_mode="auto", tavily_api_key=None)) is None
+    tool = WebSearchTool(None, max_results=5, hospital_name="Test Hospital")
+    result = await tool.run(ToolRequest("Is there traffic?", RequestContext()))
+    assert result.payload == SEARCH_UNAVAILABLE
 
 
 async def test_live_client_retries_transient_then_succeeds() -> None:

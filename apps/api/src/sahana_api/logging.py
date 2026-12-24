@@ -21,7 +21,7 @@ from sahana_api.config import Settings
 # never reach any log sink. Extend via :func:`mark_sensitive`. The convention is
 # to pass PII as structured fields (never interpolated into the message) so this
 # key-based processor can mask it in every environment.
-SENSITIVE_KEYS: set[str] = {"phone", "full_name", "name"}
+SENSITIVE_KEYS: set[str] = {"phone", "full_name", "name", "code", "message", "question"}
 _REDACTED = "[redacted]"
 
 
@@ -75,6 +75,8 @@ def configure_logging(settings: Settings) -> None:
     root = logging.getLogger()
     root.handlers = [handler]
     root.setLevel(level)
+    # One line per outbound request says nothing the usage lines do not.
+    logging.getLogger("httpx").setLevel(logging.WARNING)
 
 
 def _stdlib_formatter(settings: Settings) -> logging.Formatter:

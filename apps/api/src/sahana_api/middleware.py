@@ -1,76 +1,108 @@
-"""HTTP middleware: correlation IDs and a request-body size limit.
+"""HTTP middleware: correlation ids and a request-body size limit.
 
-``CorrelationIdMiddleware`` assigns each request a correlation id (honouring an
-inbound ``X-Request-ID`` when present), binds it into the structlog contextvars so
-every log line for the request — including the pipeline's node logs — is
-correlated, and echoes it back in the ``X-Request-ID`` response header. The bind
-is cleared after the request so ids never leak across requests. PII redaction is
-unaffected: only the opaque id is bound.
-
-``BodySizeLimitMiddleware`` rejects a request whose declared ``Content-Length``
-exceeds the configured maximum with a ``413`` error envelope, before the body is
-read or parsed, so oversized input never reaches the model paths.
+Both are plain ASGI middleware rather than ``BaseHTTPMiddleware``, which wraps the
+response in an extra task and interferes with streaming and client disconnects.
 """
 
 from __future__ import annotations
 
+import re
 import uuid
-from collections.abc import Awaitable, Callable
 
 import structlog
-from fastapi.responses import JSONResponse
-from starlette.middleware.base import BaseHTTPMiddleware
-from starlette.requests import Request
-from starlette.responses import Response
+from starlette.datastructures import Headers, MutableHeaders
+from starlette.responses import JSONResponse
 from starlette.status import HTTP_413_CONTENT_TOO_LARGE
-from starlette.types import ASGIApp
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from sahana_api.schemas.common import ErrorDetail, ErrorEnvelope
 
 REQUEST_ID_HEADER = "X-Request-ID"
 
-Dispatch = Callable[[Request], Awaitable[Response]]
+# An inbound id is echoed into logs and a header, so only a plain token is kept.
+_SAFE_REQUEST_ID = re.compile(r"[A-Za-z0-9._-]{1,64}")
 
 
-class CorrelationIdMiddleware(BaseHTTPMiddleware):
-    """Bind a per-request correlation id into logs and the response header."""
+class CorrelationIdMiddleware:
+    """Bind a per-request id into every log line and echo it in the response."""
 
-    async def dispatch(self, request: Request, call_next: Dispatch) -> Response:
-        incoming = request.headers.get(REQUEST_ID_HEADER)
-        request_id = incoming if incoming else uuid.uuid4().hex
-        structlog.contextvars.bind_contextvars(request_id=request_id)
-        request.state.request_id = request_id
-        try:
-            response = await call_next(request)
-        finally:
-            structlog.contextvars.unbind_contextvars("request_id")
-        response.headers[REQUEST_ID_HEADER] = request_id
-        return response
+    def __init__(self, app: ASGIApp) -> None:
+        self._app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self._app(scope, receive, send)
+            return
+
+        incoming = Headers(scope=scope).get(REQUEST_ID_HEADER, "")
+        request_id = incoming if _SAFE_REQUEST_ID.fullmatch(incoming) else uuid.uuid4().hex
+
+        async def send_with_id(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                MutableHeaders(scope=message)[REQUEST_ID_HEADER] = request_id
+            await send(message)
+
+        with structlog.contextvars.bound_contextvars(request_id=request_id):
+            await self._app(scope, receive, send_with_id)
 
 
-class BodySizeLimitMiddleware(BaseHTTPMiddleware):
-    """Reject requests whose Content-Length exceeds ``max_bytes`` with a 413."""
+class _BodyTooLargeError(Exception):
+    """Raised from ``receive`` once a streamed body passes the limit."""
+
+
+class BodySizeLimitMiddleware:
+    """Reject bodies over ``max_bytes`` with a 413, whether or not they declare a length."""
 
     def __init__(self, app: ASGIApp, *, max_bytes: int) -> None:
-        super().__init__(app)
+        self._app = app
         self._max_bytes = max_bytes
 
-    async def dispatch(self, request: Request, call_next: Dispatch) -> Response:
-        content_length = request.headers.get("content-length")
-        if content_length is not None:
-            try:
-                declared = int(content_length)
-            except ValueError:
-                declared = 0
-            if declared > self._max_bytes:
-                envelope = ErrorEnvelope(
-                    error=ErrorDetail(
-                        code="request_too_large",
-                        message=f"request body exceeds the {self._max_bytes} byte limit",
-                    )
-                )
-                return JSONResponse(
-                    status_code=HTTP_413_CONTENT_TOO_LARGE,
-                    content=envelope.model_dump(),
-                )
-        return await call_next(request)
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self._app(scope, receive, send)
+            return
+
+        declared = Headers(scope=scope).get("content-length", "")
+        if declared.isdigit() and int(declared) > self._max_bytes:
+            await self._reject(scope, receive, send)
+            return
+
+        received = 0
+        too_large = False
+        started = False
+
+        async def counted_receive() -> Message:
+            nonlocal received, too_large
+            message = await receive()
+            if message["type"] == "http.request":
+                received += len(message.get("body", b""))
+                if received > self._max_bytes:
+                    too_large = True
+                    raise _BodyTooLargeError
+            return message
+
+        async def tracked_send(message: Message) -> None:
+            nonlocal started
+            if too_large and not started:
+                # The framework caught the error and is sending its own 400 instead.
+                return
+            started = started or message["type"] == "http.response.start"
+            await send(message)
+
+        try:
+            await self._app(scope, counted_receive, tracked_send)
+        except _BodyTooLargeError:
+            if started:
+                raise
+        if too_large and not started:
+            await self._reject(scope, receive, send)
+
+    async def _reject(self, scope: Scope, receive: Receive, send: Send) -> None:
+        envelope = ErrorEnvelope(
+            error=ErrorDetail(
+                code="request_too_large",
+                message=f"request body exceeds the {self._max_bytes} byte limit",
+            )
+        )
+        response = JSONResponse(envelope.model_dump(), status_code=HTTP_413_CONTENT_TOO_LARGE)
+        await response(scope, receive, send)

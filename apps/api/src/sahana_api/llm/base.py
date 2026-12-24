@@ -1,7 +1,7 @@
 """Core LLM types and the ``ChatModel`` abstraction.
 
-A ``ChatModel`` is the transport-agnostic contract the decision graph (Phase 4)
-and the chat pipeline (Phase 6) sit on. Three roles — guardrail, router, synth —
+A ``ChatModel`` is the transport-agnostic contract the decision graph and the chat
+pipeline sit on. Three roles, guardrail, router, and synth,
 are exposed through a registry so callers ask for a role, not a vendor.
 """
 

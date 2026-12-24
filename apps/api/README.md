@@ -1,135 +1,65 @@
 # Sahana API
 
-FastAPI backend for the Sahana hospital health assistant. It provides typed
-configuration, structured logging, the health/config endpoints (Phase 0), and
-the persistence layer with patient and session endpoints (Phase 1). Chat,
-routing, vector search, and LLM providers are added in later phases.
-
-## Requirements
-
-- Python 3.13 (managed automatically by [uv](https://docs.astral.sh/uv/))
-- [uv](https://docs.astral.sh/uv/) for dependency and environment management
-
-## Setup
+FastAPI service with the decision graph, sign-in, patient records, and the handbook.
 
 ```bash
 uv sync --extra dev
+uv run pytest                              # Docker provides Postgres and Qdrant; without it those tests skip
+uv run pytest -m "not pg and not qdrant"   # the fast ones
 ```
+
+`make dev`, from the repository root, starts the data stores in Docker and the api on this machine
+with reload. Every setting, with its default and meaning, is in `src/sahana_api/config.py`.
 
 ## Endpoints
 
-| Method | Path                       | Description                                          |
-| ------ | -------------------------- | ---------------------------------------------------- |
-| GET    | `/`                        | Service name and version (courtesy landing route).   |
-| GET    | `/health/live`             | Liveness probe. Always cheap; backs the Docker probe.|
-| GET    | `/health/ready`            | Readiness probe, including a `postgres` check.        |
-| GET    | `/config`                  | Non-secret runtime configuration for the UI.          |
-| POST   | `/patients`                | Upsert a patient by phone (`201` created / `200` updated). |
-| GET    | `/patients/{id}`           | Fetch a patient by id.                                |
-| GET    | `/patients/by-phone/{phone}` | Resolve a patient by phone (E.164-normalized).      |
-| DELETE | `/patients/{id}`           | Erase a patient and cascade (PDPA right to erasure).  |
-| POST   | `/sessions`                | Create a conversation thread.                         |
-| GET    | `/sessions`                | List threads for a patient (`phone` or `patient_id`). |
-| GET    | `/sessions/{id}`           | Fetch a thread (`?include=messages`).                 |
-| DELETE | `/sessions/{id}`           | Delete a thread and cascade its messages.             |
-| POST   | `/chat`                    | One synchronous chat turn (answer, route, table, usage, trace). |
-| POST   | `/chat/stream`             | The same turn streamed over SSE (`routing`/`delta`/`final`/`error`). |
-| GET    | `/chat/history`            | Paginated message history for a session.              |
-| POST   | `/chat/summarize`          | Refresh a session's rolling short-term summary.       |
-| DELETE | `/chat/memory`             | Clear a session's messages and summary.               |
+"Caller" means a signed-in patient or a guest, identified by the session cookie.
 
-`/health/ready` returns `503` when any registered dependency check fails (e.g.
-Postgres unreachable), while `/health/live` stays `200` so the container is still
-considered live.
+| Method | Path | Who | Purpose |
+| --- | --- | --- | --- |
+| GET | `/health/live` | anyone | The process is up |
+| GET | `/health/ready` | anyone | Every dependency works (503 if not) |
+| GET | `/config` | anyone | Hospital name, assistant mode, features |
+| GET | `/patients/me` | patient | Own record |
+| PATCH | `/patients/me` | patient | Change own name |
+| DELETE | `/patients/me` | patient | Erase everything |
+| GET | `/patients/me/appointments` | patient | Own appointments |
+| POST | `/sessions` | caller | Start a conversation |
+| GET | `/sessions` | caller | Own conversations, latest first |
+| GET | `/sessions/{id}` | owner | One conversation (`?include=messages`) |
+| DELETE | `/sessions/{id}` | owner | Delete it |
+| POST | `/chat` | owner | Ask, and wait for the whole answer |
+| POST | `/chat/stream` | owner | Ask, and receive events: `routing`, `delta`, `final`, `error` |
+| GET | `/chat/history` | owner | Messages, latest page first |
+| POST | `/chat/summarize` | owner | Refresh the running summary |
+| DELETE | `/chat/memory` | owner | Clear messages and summary |
 
-`GET /metrics` exposes Prometheus metrics (route/verdict latency and counts, CAG
-cache hit rate, LLM token/cost by role and model, error counts). It is an
-operational endpoint, not one of the sixteen business endpoints above. Every
-request is assigned a correlation id, bound into all logs and returned as the
-`X-Request-ID` response header. Chat routes are rate limited (`429` +
-`Retry-After`); see [ADR 0015](../../docs/adr/0015-operational-hardening.md).
+Sign-in:
 
-## Database
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/auth/session` | Who the cookie belongs to |
+| POST | `/auth/guest` | Start as a guest |
+| POST | `/auth/code` | Send a one-time code |
+| POST | `/auth/verify` | Exchange the code for a session |
+| POST | `/auth/logout` | End the session |
 
-Migrations are managed with Alembic and run against the direct connection
-(`SAHANA_DATABASE_MIGRATION_URL`). The application runtime uses the pooled
-connection (`SAHANA_DATABASE_URL`).
-
-```bash
-uv run alembic upgrade head        # apply migrations
-uv run alembic downgrade base      # reverse them
-uv run python -m sahana_api.seed   # idempotent demo data (make seed)
-```
-
-## Knowledge base and vector store
-
-The KB corpus lives as Markdown under [`data/kb/`](../../data/kb). Ingest it into
-Qdrant (idempotent; `--recreate` rebuilds the collection, required when the KB
-embedder — and therefore the vector dimension — changes):
-
-```bash
-uv run python -m sahana_api.kb.ingest             # make ingest
-uv run python -m sahana_api.kb.ingest --recreate
-```
-
-`SAHANA_KB_EMBEDDER=local` ingests and queries with the local fastembed MiniLM
-(384-d) and needs no OpenAI key; the default `openai` (1536-d) is for production
-retrieval quality. The CAG answer cache always uses the local embedder.
-
-## Running locally
-
-```bash
-uv run uvicorn sahana_api.main:app --host 0.0.0.0 --port 8000 --reload
-```
-
-## Quality gates
-
-```bash
-uv run ruff check
-uv run ruff format --check
-uv run mypy --strict src
-uv run pytest
-```
+Errors share one shape: `{"error": {"code", "message", "fields"}}`. `/metrics` serves Prometheus
+metrics and is not published by nginx.
 
 ## Layout
 
-```
-src/sahana_api/
-  main.py            # app factory, lifespan (db + readiness), router registration
-  config.py          # pydantic-settings Settings + cached get_settings()
-  logging.py         # structlog configuration + PII redaction processor
-  readiness.py       # readiness-check registry (extension point)
-  errors.py          # error-envelope exception handlers
-  phone.py           # E.164 normalization
-  seed.py            # idempotent demo-data seed
-  version.py         # single source of truth for the app version
-  db/                # engine, request-scoped session, postgres readiness check
-  models/            # SQLAlchemy ORM models + enums
-  repositories/      # typed async repositories per aggregate
-  embeddings/        # Embedder abstraction: OpenAI + local (fastembed) + factory
-  vector/            # Qdrant client, collection provisioning, qdrant readiness
-  kb/                # KB documents, token chunking, ingestion, KnowledgeRetriever
-  cag/               # route-gated KNN-1 answer cache
-  llm/               # ChatModel abstraction, provider client, retry, fake, registry
-  graph/             # LangGraph decision graph: state, nodes, decide, tools, pipeline
-  tools/             # CRM, RAG/CRAG, direct, Tavily/web, synthesizer, prompt module
-  memory/            # short-term memory: recall, summarize, types
-  chat/              # chat orchestration: persistence, CAG loop, SSE streaming
-  routers/           # health, patients, sessions, chat
-  schemas/           # Pydantic request/response models
-alembic/             # migration environment and versions
-tests/
-  conftest.py        # ASGI + testcontainers (postgres, qdrant) fixtures
-  test_*.py          # health, phone, redaction, embeddings, kb, cag, endpoints, ...
+```text
+auth/          codes, session tokens, who is calling
+chat/          runs a turn and saves it
+graph/         the five parallel tasks, the decision, the pipeline
+tools/         record, handbook, web, small talk, and the writer
+kb/            loading and searching the handbook
+cag/           the answer cache
+llm/           provider client, retries, demo model, test double
+memory/        recall and summaries
+models/ repositories/ schemas/ routers/    data and HTTP
+bootstrap.py   migrate, seed, and load the handbook
 ```
 
-Tests marked `pg` (Postgres) and `qdrant` run against real containers via
-testcontainers and skip automatically when Docker is unavailable. Run only the
-fast tier with `uv run pytest -m "not pg and not qdrant"`.
-
-## Configuration
-
-All configuration is read from the environment (prefix `SAHANA_`) into a single
-`Settings` object. See the repository root [`.env.example`](../../.env.example)
-for the full set of variables. Provider keys for later phases are declared but
-unused.
+After changing a request or response, refresh the web client's types with `make types`.

@@ -6,7 +6,7 @@ import datetime
 import uuid
 from typing import TYPE_CHECKING
 
-from sqlalchemy import DateTime, ForeignKey, Index, Text
+from sqlalchemy import DateTime, ForeignKey, Index, Integer, Text, text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -20,15 +20,12 @@ DEFAULT_SESSION_TITLE = "New conversation"
 
 
 class Session(TimestampMixin, Base):
-    """A conversation thread, optionally associated with a patient.
-
-    ``patient_id`` is nullable because a session may begin before the caller
-    identifies themselves; the chat layer associates it once the phone resolves.
-    """
+    """A conversation thread owned by a patient or by an anonymous guest."""
 
     __tablename__ = "sessions"
     __table_args__ = (
         Index("ix_sessions_patient_id", "patient_id"),
+        Index("ix_sessions_guest_id", "guest_id"),
         Index("ix_sessions_created_at", "created_at"),
     )
 
@@ -38,11 +35,15 @@ class Session(TimestampMixin, Base):
         ForeignKey("patients.id", ondelete="CASCADE"),
         nullable=True,
     )
+    guest_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     title: Mapped[str] = mapped_column(Text, nullable=False, default=DEFAULT_SESSION_TITLE)
-    # Rolling short-term memory summary; refreshed by /chat/summarize (Phase 6).
+    # The rolling summary covers the first ``summarized_messages`` messages.
     summary: Mapped[str | None] = mapped_column(Text, nullable=True)
     summary_updated_at: Mapped[datetime.datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
+    )
+    summarized_messages: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default=text("0"), default=0
     )
 
     patient: Mapped[Patient | None] = relationship(back_populates="sessions")

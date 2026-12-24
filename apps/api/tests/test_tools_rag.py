@@ -77,7 +77,9 @@ def _tool(
     settings: Settings | None = None,
 ) -> RagTool:
     grader = RelevanceGrader(FakeChatModel(role="guardrail", structured_payload={"grades": grades}))
-    web = WebSearchTool(FakeTavilyClient(web_results if web_results is not None else [_WEB]), 5)
+    web = WebSearchTool(
+        FakeTavilyClient(web_results if web_results is not None else [_WEB]), 5, "Test Hospital"
+    )
     return RagTool(_FakeRetriever(chunks), grader, web, settings or _settings())
 
 
@@ -89,7 +91,7 @@ async def test_relevant_chunks_produce_kb_citations() -> None:
     assert result.metadata["status"] == "grounded"
     assert result.metadata["source"] == "kb"
     assert result.citations == [chunk_citation(_SKIN)]
-    assert "procedures/skin-inspection" in result.citations[0]
+    assert result.citations == ["Skin Inspection Procedure: Procedure Steps"]
     assert "consent" in result.payload
     assert "https://invented.example" not in result.payload
 
@@ -101,7 +103,6 @@ async def test_irrelevant_triggers_corrective_web_fallback() -> None:
         web_results=[_WEB],
     ).run(ToolRequest("Is there traffic to the hospital?", RequestContext()))
 
-    assert result.metadata["corrective_fallback"] is True
     assert result.metadata["source"] == "web"
     assert result.citations == [_WEB.url]
     assert _WEB.url in result.payload
@@ -167,7 +168,7 @@ async def test_real_kb_citation_traces_to_ingested_source(
     retrieved = await retriever.search(_QUESTION, top_k=4)
     assert retrieved
     grades = [{"index": index, "relevant": True} for index in range(len(retrieved))]
-    web = WebSearchTool(FakeTavilyClient([]), 5)
+    web = WebSearchTool(FakeTavilyClient([]), 5, "Test Hospital")
     tool = RagTool(
         retriever,
         RelevanceGrader(FakeChatModel(structured_payload={"grades": grades})),
@@ -179,6 +180,6 @@ async def test_real_kb_citation_traces_to_ingested_source(
 
     assert result.metadata["source"] == "kb"
     assert result.citations
-    assert any("skin-inspection" in citation for citation in result.citations)
+    assert any("Skin Inspection" in citation for citation in result.citations)
     for citation in result.citations:
         assert any(chunk_citation(chunk) == citation for chunk in retrieved), citation

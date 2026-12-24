@@ -28,6 +28,6 @@ def build_openai_embedder(settings: Settings) -> OpenAIEmbedder:
 
 def build_kb_embedder(settings: Settings) -> Embedder:
     """Return the embedder for the KB corpus, selected by ``kb_embedder``."""
-    if settings.kb_embedder == "local":
+    if settings.resolved_kb_embedder == "local":
         return build_local_embedder(settings)
     return build_openai_embedder(settings)

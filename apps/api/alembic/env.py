@@ -2,7 +2,7 @@
 
 The migration URL is resolved from the application :class:`Settings`
 (``database_migration_url``, the direct/non-pooled connection) unless a
-``sqlalchemy.url`` is set explicitly on the Alembic Config — which the test suite
+``sqlalchemy.url`` is set explicitly on the Alembic Config, which the test suite
 does to point at its ephemeral Postgres container. Migrations run against the
 direct connection because DDL needs a stable session the transaction pooler does
 not provide.

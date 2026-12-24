@@ -1,228 +1,202 @@
-"""Chat endpoints: sync turn, persistence, memory, and the five-way fan-out."""
+"""Chat turns over HTTP: persistence, records, follow-ups, memory, and failures."""
 
 from __future__ import annotations
 
 import datetime
 import uuid
-from typing import Any
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from sahana_api.graph.safety import CRISIS_MESSAGE, EMERGENCY_MESSAGE
+from sahana_api.llm.base import LLMTimeoutError
 from sahana_api.llm.fake import FakeChatModel
-from sahana_api.llm.registry import ModelRegistry
-from sahana_api.models.enums import PatientStatus
+from sahana_api.memory.types import RECORD_PLACEHOLDER
 from sahana_api.repositories.appointments import AppointmentRepository
 from sahana_api.repositories.messages import MessageRepository
-from sahana_api.repositories.patients import PatientRepository
 from sahana_api.repositories.sessions import SessionRepository
 from tests.conftest import ChatClientFactory
+from tests.support import OFF_TOPIC, ask, fake_models, new_phone, new_thread, sign_in
 
 pytestmark = pytest.mark.pg
 
-_IN_SCOPE = {"in_scope": True, "category": "logistics", "reason": "hospital"}
-_OFF_TOPIC = {"in_scope": False, "category": "off_topic", "reason": "general"}
 
-
-def _models(
-    *, guardrail: dict[str, Any] = _IN_SCOPE, route: str = "direct", synth_text: str = "Answer."
-) -> ModelRegistry:
-    return ModelRegistry(
-        {
-            "guardrail": FakeChatModel(
-                role="guardrail",
-                structured_by_schema={
-                    "GuardrailVerdict": guardrail,
-                    "RelevanceGrades": {"grades": [{"index": 0, "relevant": True}]},
-                },
-            ),
-            "router": FakeChatModel(
-                role="router",
-                structured_payload={
-                    "route": route,
-                    "confidence": 0.9,
-                    "reason": "r",
-                    "needs_patient_identity": route == "crm",
-                },
-            ),
-            "synth": FakeChatModel(role="synth", text=synth_text),
-        }
-    )
-
-
-def _phone() -> str:
-    return f"+9477{uuid.uuid4().int % 10_000_000:07d}"
-
-
-async def _new_session(db_session: AsyncSession, patient_id: uuid.UUID | None = None) -> uuid.UUID:
-    thread = await SessionRepository(db_session).create(patient_id, "Chat")
-    await db_session.flush()
-    return thread.id
-
-
-async def test_chat_direct_route_persists_with_metadata(
+async def test_a_turn_is_saved_with_metadata(
     build_chat_client: ChatClientFactory, db_session: AsyncSession
 ) -> None:
-    session_id = await _new_session(db_session)
-    async with build_chat_client(_models(route="direct", synth_text="Hello, welcome!")) as client:
-        response = await client.post(
-            "/chat", json={"session_id": str(session_id), "message": "Hey there."}
-        )
+    async with build_chat_client(fake_models(synth_text="Hello, welcome!")) as client:
+        thread = await new_thread(client)
+        body = await ask(client, thread, "Hey there.")
 
-    assert response.status_code == 200
-    body = response.json()
-    assert body["route"] == "direct"
-    assert body["answer"] == "Hello, welcome!"
-    assert body["latency_ms"] >= 0.0
-
-    messages = await MessageRepository(db_session).list_for_session(session_id)
-    assert [m.role.value for m in messages] == ["user", "assistant"]
-    assert messages[0].content == "Hey there."
-    assert messages[1].content == "Hello, welcome!"
+    assert (body["route"], body["answer"]) == ("direct", "Hello, welcome!")
+    messages = await MessageRepository(db_session).list_for_session(uuid.UUID(thread))
+    assert [(m.role.value, m.content) for m in messages] == [
+        ("user", "Hey there."),
+        ("assistant", "Hello, welcome!"),
+    ]
     assert messages[1].meta["route"] == "direct"
     assert messages[1].meta["verdict"] == "proceed"
-    assert "latency_ms" in messages[1].meta
-    assert "usage" in messages[1].meta
+    assert {"latency_ms", "usage"} <= messages[1].meta.keys()
 
 
-async def test_chat_unknown_session_is_404(
+async def test_blank_message_is_rejected(build_chat_client: ChatClientFactory) -> None:
+    async with build_chat_client(fake_models()) as client:
+        thread = await new_thread(client)
+        response = await client.post("/chat", json={"session_id": thread, "message": "   "})
+    assert response.status_code == 422
+
+
+async def test_signed_in_patient_sees_their_own_record(
     build_chat_client: ChatClientFactory, db_session: AsyncSession
 ) -> None:
-    async with build_chat_client(_models()) as client:
-        response = await client.post(
-            "/chat", json={"session_id": str(uuid.uuid4()), "message": "hi"}
+    models = fake_models(route="crm")
+    async with build_chat_client(models) as client:
+        patient = await sign_in(client, new_phone(), "Ada Lovelace")
+        await AppointmentRepository(db_session).add(
+            uuid.UUID(patient["id"]),
+            "Cardiology",
+            datetime.datetime.now(datetime.UTC) + datetime.timedelta(days=3),
         )
-    assert response.status_code == 404
+        body = await ask(client, await new_thread(client), "Do I have an appointment today?")
 
-
-async def test_chat_crm_identified_returns_table(
-    build_chat_client: ChatClientFactory, db_session: AsyncSession
-) -> None:
-    phone = _phone()
-    patient, _ = await PatientRepository(db_session).upsert_by_phone(phone, "Ada Lovelace")
-    patient.status = PatientStatus.ADMITTED
-    await AppointmentRepository(db_session).add(
-        patient.id, "Cardiology", datetime.datetime.now(datetime.UTC) + datetime.timedelta(days=3)
-    )
-    session_id = await _new_session(db_session)
-
-    async with build_chat_client(_models(route="crm")) as client:
-        response = await client.post(
-            "/chat",
-            json={
-                "session_id": str(session_id),
-                "message": "Do I have an appointment?",
-                "phone": phone,
-            },
-        )
-
-    body = response.json()
-    assert body["route"] == "crm"
-    assert body["structured"] is not None
     assert body["structured"]["columns"] == ["Patient ID", "Name", "Status", "Next Appt"]
-    assert body["structured"]["rows"][0][1] == "Ada Lovelace"
-    assert "Cardiology" in body["structured"]["rows"][0][3]
+    assert body["structured"]["rows"][0][:2] == [patient["mrn"], "Ada Lovelace"]
+    assert body["answer"].startswith("You have nothing else booked today. Your next")
 
 
-async def test_chat_crm_unidentified_asks_to_identify(
+async def test_no_patient_record_ever_reaches_a_model(
     build_chat_client: ChatClientFactory, db_session: AsyncSession
 ) -> None:
-    session_id = await _new_session(db_session)
-    async with build_chat_client(_models(route="crm")) as client:
-        response = await client.post(
-            "/chat", json={"session_id": str(session_id), "message": "My appointment?"}
-        )
-    body = response.json()
-    assert body["route"] == "crm"
+    models = fake_models(route="crm")
+    async with build_chat_client(models) as client:
+        patient = await sign_in(client, new_phone(), "Ada Lovelace")
+        thread = await new_thread(client)
+        await ask(client, thread, "My appointments?")
+        router = models.models["router"]
+        assert isinstance(router, FakeChatModel)
+        router._structured_payload["route"] = "direct"
+        await ask(client, thread, "Thanks")
+        await client.post("/chat/summarize", params={"session_id": thread})
+
+    sent = [
+        message.content
+        for model in models.models.values()
+        if isinstance(model, FakeChatModel)
+        for call in [*model.complete_calls, *(messages for _, messages in model.structured_calls)]
+        for message in call
+    ]
+    assert any(RECORD_PLACEHOLDER in content for content in sent)
+    assert not any("Ada" in content or patient["mrn"] in content for content in sent)
+
+
+async def test_guest_is_asked_to_sign_in_for_records(build_chat_client: ChatClientFactory) -> None:
+    async with build_chat_client(fake_models(route="crm")) as client:
+        body = await ask(client, await new_thread(client), "My appointment?")
     assert body["structured"] is None
-    assert "identify" in body["answer"].lower()
+    assert "sign in" in body["answer"].lower()
 
 
-async def test_chat_five_way_fan_out_populates_context_nodes(
-    build_chat_client: ChatClientFactory, db_session: AsyncSession
+async def test_all_five_parallel_tasks_report_in_the_trace(
+    build_chat_client: ChatClientFactory,
 ) -> None:
-    session_id = await _new_session(db_session)
-    async with build_chat_client(_models(route="direct")) as client:
-        response = await client.post(
-            "/chat", json={"session_id": str(session_id), "message": "hello"}
-        )
-    nodes = {entry["node"] for entry in response.json()["trace"]}
+    async with build_chat_client(fake_models()) as client:
+        body = await ask(client, await new_thread(client), "hello")
+    nodes = {entry["node"] for entry in body["trace"]}
     assert {"guardrail", "router", "cag", "patient_lookup", "memory_recall", "decide"} <= nodes
 
 
-async def test_chat_recall_feeds_prior_turns_to_synth(
-    build_chat_client: ChatClientFactory, db_session: AsyncSession
-) -> None:
-    session_id = await _new_session(db_session)
-    models = _models(route="direct", synth_text="Reply.")
+async def test_every_model_sees_the_conversation(build_chat_client: ChatClientFactory) -> None:
+    """A follow-up such as "and on Sundays?" is meaningless without what came before."""
+    models = fake_models(synth_text="Reply.")
     async with build_chat_client(models) as client:
-        await client.post(
-            "/chat", json={"session_id": str(session_id), "message": "First question"}
-        )
-        await client.post(
-            "/chat", json={"session_id": str(session_id), "message": "Second question"}
-        )
+        thread = await new_thread(client)
+        await ask(client, thread, "First question")
+        await ask(client, thread, "And on Sundays?")
 
-    synth = models.get_model("synth")
+    guardrail, router, synth = (
+        models.models["guardrail"],
+        models.models["router"],
+        models.models["synth"],
+    )
+    assert isinstance(guardrail, FakeChatModel)
+    assert isinstance(router, FakeChatModel)
     assert isinstance(synth, FakeChatModel)
-    second_call = synth.complete_calls[1]
-    contents = [message.content for message in second_call]
-    assert "First question" in contents  # recalled prior user turn
+    for second_call in (
+        guardrail.structured_calls[1][1],
+        router.structured_calls[1][1],
+        synth.complete_calls[1],
+    ):
+        assert [m.content for m in second_call][-3:-1] == ["First question", "Reply."]
 
 
-async def test_chat_refusal_persists_and_no_tool(
-    build_chat_client: ChatClientFactory, db_session: AsyncSession
+async def test_refusal(build_chat_client: ChatClientFactory) -> None:
+    async with build_chat_client(fake_models(guardrail=OFF_TOPIC)) as client:
+        body = await ask(client, await new_thread(client), "Weather in Paris?")
+    assert (body["verdict"], body["route"]) == ("out_of_scope", None)
+
+
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    [
+        ("I have severe chest pain and can't breathe", EMERGENCY_MESSAGE),
+        ("I want to die", CRISIS_MESSAGE),
+    ],
+)
+async def test_emergencies_are_answered_even_when_every_model_is_down(
+    build_chat_client: ChatClientFactory, message: str, expected: str
 ) -> None:
-    session_id = await _new_session(db_session)
-    async with build_chat_client(_models(guardrail=_OFF_TOPIC, route="direct")) as client:
-        response = await client.post(
-            "/chat", json={"session_id": str(session_id), "message": "Weather in Paris?"}
-        )
-    body = response.json()
-    assert body["verdict"] == "out_of_scope"
-    assert body["route"] is None
-    messages = await MessageRepository(db_session).list_for_session(session_id)
-    assert messages[1].meta["verdict"] == "out_of_scope"
-
-
-async def test_history_pagination(
-    build_chat_client: ChatClientFactory, db_session: AsyncSession
-) -> None:
-    session_id = await _new_session(db_session)
-    async with build_chat_client(_models(route="direct")) as client:
-        for i in range(3):
-            await client.post("/chat", json={"session_id": str(session_id), "message": f"q{i}"})
-        history = await client.get(
-            "/chat/history", params={"session_id": str(session_id), "limit": 2}
-        )
-
-    body = history.json()
-    assert body["total"] == 6  # 3 turns, user + assistant each
-    assert len(body["messages"]) == 2
-    assert body["messages"][0]["content"] == "q0"
-    assert "metadata" in body["messages"][0]
-
-
-async def test_summarize_then_clear_memory(
-    build_chat_client: ChatClientFactory, db_session: AsyncSession
-) -> None:
-    session_id = await _new_session(db_session)
-    models = _models(route="direct")
+    models = fake_models()
+    for role in models.models:
+        models.models[role] = FakeChatModel(role=role, failures=99, failure=LLMTimeoutError("down"))
     async with build_chat_client(models) as client:
-        for i in range(4):
-            await client.post("/chat", json={"session_id": str(session_id), "message": f"turn {i}"})
+        body = await ask(client, await new_thread(client), message)
+    assert (body["verdict"], body["answer"]) == ("emergency", expected)
 
-        summarize = await client.post("/chat/summarize", params={"session_id": str(session_id)})
-        assert summarize.status_code == 200
-        assert summarize.json()["updated"] is True
 
-        thread = await SessionRepository(db_session).get_by_id(session_id)
-        assert thread is not None and thread.summary is not None
+async def test_model_outage_is_a_clear_503(
+    build_chat_client: ChatClientFactory, db_session: AsyncSession
+) -> None:
+    down = FakeChatModel(role="synth", failures=99, failure=LLMTimeoutError("down"))
+    async with build_chat_client(fake_models(synth=down)) as client:
+        thread = await new_thread(client)
+        response = await client.post("/chat", json={"session_id": thread, "message": "Hello"})
+    assert response.status_code == 503
+    assert response.json()["error"]["code"] == "assistant_unavailable"
+    assert await MessageRepository(db_session).count_for_session(uuid.UUID(thread)) == 0
 
-        cleared = await client.delete("/chat/memory", params={"session_id": str(session_id)})
+
+async def test_history_pages_back_from_the_latest_message(
+    build_chat_client: ChatClientFactory,
+) -> None:
+    async with build_chat_client(fake_models()) as client:
+        thread = await new_thread(client)
+        for index in range(3):
+            await ask(client, thread, f"q{index}")
+        params: dict[str, str | int] = {"session_id": thread, "limit": 2}
+        latest = (await client.get("/chat/history", params=params)).json()
+        earlier = (await client.get("/chat/history", params={**params, "offset": 4})).json()
+        beyond = (await client.get("/chat/history", params={**params, "offset": 9})).json()
+    assert latest["total"] == 6
+    assert latest["messages"][0]["content"] == "q2"
+    assert earlier["messages"][0]["content"] == "q0"
+    assert beyond["messages"] == []
+
+
+async def test_summarize_then_clear(
+    build_chat_client: ChatClientFactory, db_session: AsyncSession
+) -> None:
+    async with build_chat_client(fake_models()) as client:
+        thread = await new_thread(client)
+        for index in range(4):
+            await ask(client, thread, f"turn {index}")
+        summary = await client.post("/chat/summarize", params={"session_id": thread})
+        assert summary.json()["updated"] is True
+        again = await client.post("/chat/summarize", params={"session_id": thread})
+        assert again.json()["updated"] is False
+        cleared = await client.delete("/chat/memory", params={"session_id": thread})
         assert cleared.status_code == 204
 
-    refreshed = await SessionRepository(db_session).get_by_id(session_id)
-    assert refreshed is not None
-    assert refreshed.summary is None
-    assert await MessageRepository(db_session).count_for_session(session_id) == 0
+    stored = await SessionRepository(db_session).get_for_memory(uuid.UUID(thread))
+    assert stored is not None
+    assert (stored.summary, stored.summarized_messages) == (None, 0)
+    assert await MessageRepository(db_session).count_for_session(stored.id) == 0

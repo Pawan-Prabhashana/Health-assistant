@@ -1,9 +1,7 @@
-"""Tool-path registry, result type, and test-only stub handlers.
+"""Tool-path registry, result type, and stub handlers for graph-shape tests.
 
-The ``ToolPath`` registry is the seam between the graph and the tool paths. Phase
-5 registers the real CRM/RAG/direct/web-search tools; Phase 6 swaps the
-completing synthesizer for the streamed model. Both swaps change registrations,
-not the graph. The stubs remain as deterministic stand-ins for graph-shape tests.
+The registry is the seam between the graph and the tool paths: adding or replacing
+a tool changes a registration, not the graph.
 """
 
 from __future__ import annotations
@@ -38,7 +36,7 @@ class ToolResult:
     synthesizer never invents citations); ``structured`` carries an authoritative
     table (CRM) the frontend renders verbatim; ``metadata`` carries a ``status``
     the synthesizer and trace read (e.g. ``grounded``, ``not_found``,
-    ``identify_required``).
+    ``sign_in_required``).
     """
 
     route: Route
@@ -67,7 +65,7 @@ class SynthStreamEnd:
 
 @runtime_checkable
 class ToolPath(Protocol):
-    """A handler for one route. Phase 5 tools implement this same interface."""
+    """A handler for one route."""
 
     route: Route
 
@@ -127,7 +125,7 @@ class _StubToolPath:
 
 
 class StubSynthesizer:
-    """A deterministic stub synthesizer. Phase 5 replaces it with the real model."""
+    """A deterministic stub synthesizer."""
 
     async def synthesize(
         self,

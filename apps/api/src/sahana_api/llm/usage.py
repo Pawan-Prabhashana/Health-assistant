@@ -2,9 +2,7 @@
 
 Cost is estimated from the config-driven price table (prices drift, so they are
 never hardcoded). Every completion emits a structured ``llm.usage`` log carrying
-role, model, tokens, estimated cost, and latency — the record Phase 6 writes into
-``messages.metadata`` and Phase 9 aggregates into metrics. Message content is
-never logged, so no PII reaches the logs.
+role, model, tokens, estimated cost, and latency. Message content is never logged.
 """
 
 from __future__ import annotations

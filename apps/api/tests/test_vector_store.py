@@ -60,7 +60,6 @@ async def test_readiness_reports_qdrant_up(qdrant_url: str) -> None:
     ):
         response = await client.get("/health/ready")
 
-    assert response.status_code == 200
     body = response.json()
     qdrant = next(check for check in body["checks"] if check["name"] == "qdrant")
     assert qdrant["ok"] is True

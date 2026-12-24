@@ -1,8 +1,7 @@
 """Chat request/response schemas and the SSE event serialization.
 
-The sync and streaming endpoints share one response shape: ``ChatResponse`` is the
-body of ``POST /chat`` and the payload of the SSE ``final`` event, so the Phase 7
-frontend consumes one schema for both.
+``ChatResponse`` is both the body of ``POST /chat`` and the payload of the SSE
+``final`` event, so clients handle one shape.
 """
 
 from __future__ import annotations
@@ -12,7 +11,7 @@ import json
 import uuid
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from sahana_api.graph.pipeline import (
     DeltaEvent,
@@ -27,8 +26,15 @@ class ChatRequest(BaseModel):
     """Body for ``POST /chat`` and ``POST /chat/stream``."""
 
     session_id: uuid.UUID
-    message: str = Field(min_length=1, max_length=4000)
-    phone: str | None = Field(default=None, description="Caller phone; resolved to identity.")
+    message: str = Field(min_length=1, max_length=2000)
+
+    @field_validator("message")
+    @classmethod
+    def _strip_message(cls, value: str) -> str:
+        stripped = value.strip()
+        if not stripped:
+            raise ValueError("message must not be blank")
+        return stripped
 
 
 class UsageResponse(BaseModel):
@@ -53,6 +59,7 @@ class TraceEntryResponse(BaseModel):
 
     node: str
     data: dict[str, Any]
+    ms: float | None = Field(default=None, description="Time spent in this step.")
 
 
 class ChatResponse(BaseModel):
@@ -92,7 +99,10 @@ class ChatResponse(BaseModel):
                 else None
             ),
             latency_ms=result.latency_ms,
-            trace=[TraceEntryResponse(node=entry.node, data=entry.data) for entry in result.trace],
+            trace=[
+                TraceEntryResponse(node=entry.node, data=entry.data, ms=entry.ms)
+                for entry in result.trace
+            ],
         )
 
 

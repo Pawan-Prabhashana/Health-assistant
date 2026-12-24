@@ -91,7 +91,7 @@ class LiveTavilyClient:
         if self._api_key is None:
             raise TavilyError("SAHANA_TAVILY_API_KEY is not configured")
 
-        body = {"api_key": self._api_key, "query": query, "max_results": max_results}
+        body = {"query": query, "max_results": max_results}
         last_error: BaseException | None = None
         for attempt in range(self._max_retries + 1):
             try:
@@ -112,7 +112,9 @@ class LiveTavilyClient:
         if self._poster is not None:
             return await self._poster(body)
         async with httpx.AsyncClient(timeout=self._timeout) as client:
-            response = await client.post(self._url, json=body)
+            response = await client.post(
+                self._url, json=body, headers={"Authorization": f"Bearer {self._api_key}"}
+            )
             response.raise_for_status()
             payload: dict[str, Any] = response.json()
             return payload
@@ -135,9 +137,12 @@ def _parse_results(data: dict[str, Any]) -> list[WebResult]:
     return results
 
 
-def build_tavily_client(settings: Settings) -> TavilyClient:
-    """Return the fake or live Tavily client per ``tavily_mode``."""
-    if settings.tavily_mode == "fake":
+def build_tavily_client(settings: Settings) -> TavilyClient | None:
+    """Return the search client, or ``None`` when web search is switched off."""
+    mode = settings.resolved_tavily_mode
+    if mode == "off":
+        return None
+    if mode == "fake":
         return FakeTavilyClient()
     return LiveTavilyClient(
         api_key=settings.tavily_api_key,
@@ -151,8 +156,9 @@ def make_tavily_check(settings: Settings) -> DependencyCheck:
     """Config-only readiness for the Tavily capability (no live call)."""
 
     async def check() -> Check:
-        if settings.tavily_mode == "fake":
-            return Check(name="tavily", ok=True, detail="fake mode")
+        mode = settings.resolved_tavily_mode
+        if mode != "live":
+            return Check(name="tavily", ok=True, detail=f"{mode} mode")
         if settings.tavily_api_key is None:
             return Check(name="tavily", ok=False, detail="missing config: tavily_api_key")
         return Check(name="tavily", ok=True, detail=None)

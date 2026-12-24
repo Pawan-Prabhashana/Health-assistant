@@ -1,4 +1,4 @@
-"""Message repository (used by the chat pipeline in a later phase)."""
+"""Message repository."""
 
 from __future__ import annotations
 

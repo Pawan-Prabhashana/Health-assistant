@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 from sahana_api.cag.cache import CagCandidate
-from sahana_api.graph.decide import RouteMatchPolicy, decide
+from sahana_api.graph.decide import DecideOutcome, RouteMatchPolicy, decide
 from sahana_api.graph.schemas import GuardrailVerdict, Route, RouteDecision, Verdict
 
-_CACHEABLE = ["rag", "concierge", "web_search"]
+_CACHEABLE = ["rag", "web_search"]
 
 
 def _guard(in_scope: bool) -> GuardrailVerdict:
@@ -25,7 +25,7 @@ def _decide(
     cag: CagCandidate | None,
     *,
     policy: RouteMatchPolicy = "any_allowlisted",
-) -> object:
+) -> DecideOutcome:
     return decide(
         guardrail,
         route,

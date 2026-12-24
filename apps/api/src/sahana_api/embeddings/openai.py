@@ -32,7 +32,7 @@ class OpenAIEmbedder(Embedder):
         self._dimension = _MODEL_DIMENSIONS[model]
         self._timeout = timeout
         self._attempts = attempts
-        self._client = AsyncOpenAI(api_key=api_key, timeout=timeout)
+        self._client = AsyncOpenAI(api_key=api_key, timeout=timeout, max_retries=0)
 
     @property
     def model_name(self) -> str:

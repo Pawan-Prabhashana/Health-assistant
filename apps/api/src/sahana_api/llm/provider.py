@@ -17,7 +17,7 @@ from openai.types.chat import ChatCompletion, ChatCompletionMessageParam
 from openai.types.shared_params import ResponseFormatJSONObject
 from pydantic import BaseModel, ValidationError
 
-from sahana_api.config import ModelPrice
+from sahana_api.config import ModelPrice, ReasoningEffort
 from sahana_api.llm.base import (
     ChatModel,
     Completion,
@@ -84,6 +84,7 @@ class ProviderClient(ChatModel):
         max_retries: int,
         repair_attempts: int,
         extra_headers: dict[str, str] | None = None,
+        reasoning_effort: ReasoningEffort | None = None,
     ) -> None:
         self._role = role
         self._model = model
@@ -91,12 +92,15 @@ class ProviderClient(ChatModel):
         self._timeout = timeout
         self._repair_attempts = repair_attempts
         self._extra_headers = extra_headers
+        self._reasoning_effort = reasoning_effort
         self._policy = RetryPolicy(max_retries=max_retries)
         self._client = AsyncOpenAI(
             api_key=api_key,
             base_url=base_url,
             timeout=timeout,
             default_headers=extra_headers,
+            # Retries belong to the policy above; the SDK would multiply them.
+            max_retries=0,
         )
 
     @property
@@ -125,6 +129,7 @@ class ProviderClient(ChatModel):
                 temperature=temperature,
                 max_tokens=max_tokens if max_tokens is not None else omit,
                 response_format=_JSON_FORMAT if json_mode else omit,
+                reasoning_effort=self._reasoning_effort or omit,
                 extra_headers=self._extra_headers,
             )
 

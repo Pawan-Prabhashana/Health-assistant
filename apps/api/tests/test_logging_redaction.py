@@ -12,7 +12,7 @@ RAW_NAME = "John Doe"
 
 
 def _json_settings() -> Settings:
-    return Settings(app_env="production", log_level="INFO", log_json=True)
+    return Settings(app_env="production", auth_secret="s" * 32, log_level="INFO", log_json=True)
 
 
 def test_redact_pii_masks_sensitive_keys() -> None:

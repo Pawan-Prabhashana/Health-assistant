@@ -12,7 +12,7 @@ from sqlalchemy import create_engine, inspect
 pytestmark = pytest.mark.pg
 
 API_ROOT = Path(__file__).resolve().parents[1]
-SCHEMA_TABLES = {"patients", "appointments", "sessions", "messages"}
+SCHEMA_TABLES = {"patients", "appointments", "sessions", "messages", "sign_in_codes"}
 
 
 def _alembic_config(async_url: str) -> Config:

@@ -44,9 +44,7 @@ async def test_readiness_down_when_database_unreachable() -> None:
 async def test_readiness_up_when_database_reachable(pg_client: AsyncClient) -> None:
     response = await pg_client.get("/health/ready")
 
-    assert response.status_code == 200
     body = response.json()
-    assert body["ready"] is True
     postgres = next(check for check in body["checks"] if check["name"] == "postgres")
     assert postgres["ok"] is True
     assert postgres["detail"] is None

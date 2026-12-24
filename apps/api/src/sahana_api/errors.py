@@ -10,11 +10,30 @@ from __future__ import annotations
 from fastapi import FastAPI, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from openai import OpenAIError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from sahana_api.db.engine import DatabaseNotConfiguredError
+from sahana_api.llm.base import LLMError
+from sahana_api.logging import get_logger
+from sahana_api.metrics import record_error
 from sahana_api.ratelimit import RateLimitExceededError
 from sahana_api.schemas.common import ErrorDetail, ErrorEnvelope, FieldError
+
+_logger = get_logger("sahana_api.errors")
+
+ASSISTANT_UNAVAILABLE = (
+    "The assistant is not available right now. Please try again in a moment, or contact "
+    "the hospital directly."
+)
+
+
+class UnauthenticatedError(Exception):
+    """Raised when a request has no valid session, or needs a signed-in patient."""
+
+
+class InvalidCodeError(Exception):
+    """Raised for a wrong, expired, or exhausted sign-in code."""
 
 
 class NotFoundError(Exception):
@@ -50,6 +69,40 @@ def _envelope(code: str, message: str, fields: list[FieldError] | None = None) -
 
 def register_exception_handlers(app: FastAPI) -> None:
     """Attach the error-envelope handlers to ``app``."""
+
+    @app.exception_handler(UnauthenticatedError)
+    async def _unauthenticated(_request: Request, _exc: UnauthenticatedError) -> JSONResponse:
+        return JSONResponse(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            content=_envelope("unauthenticated", "sign in to continue"),
+        )
+
+    @app.exception_handler(InvalidCodeError)
+    async def _invalid_code(_request: Request, _exc: InvalidCodeError) -> JSONResponse:
+        return JSONResponse(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            content=_envelope(
+                "invalid_code", "That code is wrong or has expired. Check it or request a new one."
+            ),
+        )
+
+    @app.exception_handler(LLMError)
+    @app.exception_handler(OpenAIError)
+    async def _llm_failed(_request: Request, exc: Exception) -> JSONResponse:
+        _logger.warning("chat.model_unavailable", error=type(exc).__name__)
+        record_error("model_unavailable")
+        return JSONResponse(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            content=_envelope("assistant_unavailable", ASSISTANT_UNAVAILABLE),
+        )
+
+    @app.exception_handler(Exception)
+    async def _unexpected(_request: Request, exc: Exception) -> JSONResponse:
+        _logger.error("request.failed", error=type(exc).__name__, exc_info=exc)
+        return JSONResponse(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            content=_envelope("internal_error", "something went wrong"),
+        )
 
     @app.exception_handler(NotFoundError)
     async def _not_found(_request: Request, exc: NotFoundError) -> JSONResponse:

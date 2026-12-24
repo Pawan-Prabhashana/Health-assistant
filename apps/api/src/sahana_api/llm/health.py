@@ -2,7 +2,7 @@
 
 The check verifies that the roles Sahana needs have a key and a model configured;
 it does not make a live inference call, so readiness never burns tokens or adds
-latency. Fake mode is always ready. When configuration is missing, the detail
+latency. Demo mode is always ready. When configuration is missing, the detail
 lists exactly which pieces are absent (names only, never values).
 """
 
@@ -17,8 +17,9 @@ def make_llm_check(settings: Settings) -> DependencyCheck:
     """Return a config-only readiness check for the LLM provider layer."""
 
     async def check() -> Check:
-        if settings.llm_mode == "fake":
-            return Check(name="llm", ok=True, detail="fake mode")
+        mode = settings.resolved_llm_mode
+        if mode != "live":
+            return Check(name="llm", ok=True, detail=f"{mode} mode")
 
         missing: list[str] = []
         if settings.groq_api_key is None:

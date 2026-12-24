@@ -34,7 +34,7 @@ message_role = postgresql.ENUM(
 def upgrade() -> None:
     bind = op.get_bind()
 
-    # Extensions first. pgvector is reserved for the RAG phase; no vector columns
+    # Extensions first. pgvector is not used yet; no vector columns
     # exist yet because no consumer does.
     op.execute("CREATE EXTENSION IF NOT EXISTS vector")
 

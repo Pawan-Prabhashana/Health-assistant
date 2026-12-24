@@ -1,4 +1,4 @@
-"""Conversation message (written by the chat pipeline in a later phase)."""
+"""Conversation messages."""
 
 from __future__ import annotations
 
@@ -20,8 +20,8 @@ class Message(CreatedAtMixin, Base):
     """A single message in a session.
 
     ``meta`` maps to the ``metadata`` JSONB column (the attribute name avoids the
-    reserved ``Base.metadata``). It is reserved for route taken, latency, and
-    token accounting recorded by later phases.
+    reserved ``Base.metadata``) and records the route, latency, sources, and token
+    usage of an assistant turn.
     """
 
     __tablename__ = "messages"
