@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Sahana",
-    "summary": "Hospital health assistant API.",
-    "version": "0.1.0"
+    "summary": "Hospital patient assistant API.",
+    "version": "1.0.0"
   },
   "paths": {
     "/health/live": {
@@ -34,7 +34,7 @@
           "health"
         ],
         "summary": "Readiness probe",
-        "description": "Aggregate the readiness-check registry and set the HTTP status.\n\nReturns ``503`` when any dependency check fails so orchestrators treat the\ninstance as not-ready without parsing the body.",
+        "description": "Run every dependency check. Returns ``503`` when any of them fails.",
         "operationId": "readiness_health_ready_get",
         "responses": {
           "200": {
@@ -66,7 +66,7 @@
           "config"
         ],
         "summary": "Non-secret runtime configuration",
-        "description": "Return runtime configuration safe to expose to any client.\n\nSecrets, API keys, and connection strings are never included.",
+        "description": "Return what the interface needs to describe this deployment. Never any secret.",
         "operationId": "config_config_get",
         "responses": {
           "200": {
@@ -82,31 +82,68 @@
         }
       }
     },
-    "/patients": {
+    "/auth/session": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Who is signed in",
+        "description": "Describe the caller. Unlike the protected endpoints, this never returns a 401.",
+        "operationId": "current_session_auth_session_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CallerResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/guest": {
       "post": {
         "tags": [
-          "patients"
+          "auth"
         ],
-        "summary": "Create or update a patient by phone",
-        "description": "Upsert by phone: ``201`` when created, ``200`` when an existing row is updated.",
-        "operationId": "upsert_patient_patients_post",
+        "summary": "Start an anonymous session",
+        "description": "Let someone ask general questions without an account. Guests cannot see records.",
+        "operationId": "start_guest_auth_guest_post",
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          }
+        }
+      }
+    },
+    "/auth/code": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Send a one-time sign-in code",
+        "description": "Send a code to the number. The reply never reveals whether it is registered.",
+        "operationId": "request_code_auth_code_post",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/PatientCreate"
+                "$ref": "#/components/schemas/CodeRequest"
               }
             }
           },
           "required": true
         },
         "responses": {
-          "201": {
+          "202": {
             "description": "Successful Response",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PatientResponse"
+                  "$ref": "#/components/schemas/CodeResponse"
                 }
               }
             }
@@ -124,26 +161,24 @@
         }
       }
     },
-    "/patients/{patient_id}": {
-      "get": {
+    "/auth/verify": {
+      "post": {
         "tags": [
-          "patients"
+          "auth"
         ],
-        "summary": "Fetch a patient by id",
-        "description": "Return a patient by UUID, or ``404`` if absent.",
-        "operationId": "get_patient_patients__patient_id__get",
-        "parameters": [
-          {
-            "name": "patient_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Patient Id"
+        "summary": "Exchange a code for a signed-in session",
+        "description": "Verify the code, create the patient on first sign-in, and set the session cookie.",
+        "operationId": "verify_code_auth_verify_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CodeVerify"
+              }
             }
-          }
-        ],
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -155,15 +190,15 @@
               }
             }
           },
-          "404": {
+          "400": {
+            "description": "Bad Request",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
-            },
-            "description": "Not Found"
+            }
           },
           "422": {
             "description": "Validation Error",
@@ -171,6 +206,52 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/logout": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "End the session",
+        "description": "Clear the session cookie.",
+        "operationId": "sign_out_auth_logout_post",
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          }
+        }
+      }
+    },
+    "/patients/me": {
+      "get": {
+        "tags": [
+          "patients"
+        ],
+        "summary": "Read your own record",
+        "operationId": "get_me_patients_me_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PatientResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             }
@@ -181,34 +262,61 @@
         "tags": [
           "patients"
         ],
-        "summary": "Erase a patient (PDPA right to erasure)",
-        "description": "Hard-delete a patient and cascade appointments, sessions, and messages.",
-        "operationId": "delete_patient_patients__patient_id__delete",
-        "parameters": [
-          {
-            "name": "patient_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Patient Id"
-            }
-          }
-        ],
+        "summary": "Erase your record (PDPA erasure)",
+        "description": "Hard-delete the patient with every appointment, thread, and message.",
+        "operationId": "erase_me_patients_me_delete",
         "responses": {
           "204": {
             "description": "Successful Response"
           },
-          "404": {
+          "401": {
+            "description": "Unauthorized",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
-            },
-            "description": "Not Found"
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "patients"
+        ],
+        "summary": "Update your display name",
+        "operationId": "update_me_patients_me_patch",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PatientUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PatientResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
           },
           "422": {
             "description": "Validation Error",
@@ -223,52 +331,34 @@
         }
       }
     },
-    "/patients/by-phone/{phone}": {
+    "/patients/me/appointments": {
       "get": {
         "tags": [
           "patients"
         ],
-        "summary": "Resolve a patient by phone",
-        "description": "Resolve identity by phone (E.164-normalized), or ``404`` if absent.",
-        "operationId": "get_patient_by_phone_patients_by_phone__phone__get",
-        "parameters": [
-          {
-            "name": "phone",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Phone"
-            }
-          }
-        ],
+        "summary": "List your appointments",
+        "operationId": "get_my_appointments_patients_me_appointments_get",
         "responses": {
           "200": {
             "description": "Successful Response",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PatientResponse"
+                  "items": {
+                    "$ref": "#/components/schemas/AppointmentResponse"
+                  },
+                  "type": "array",
+                  "title": "Response Get My Appointments Patients Me Appointments Get"
                 }
               }
             }
           },
-          "404": {
+          "401": {
+            "description": "Unauthorized",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            },
-            "description": "Not Found"
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -282,7 +372,7 @@
           "sessions"
         ],
         "summary": "Create a conversation thread",
-        "description": "Create a thread, associating a patient when the phone resolves.\n\nAn identified patient is capped at ``max_sessions_per_patient`` threads; over\nthe cap the request is rejected with ``409`` rather than growing unbounded.",
+        "description": "Create a thread owned by the caller, up to ``max_sessions_per_patient``.",
         "operationId": "create_session_sessions_post",
         "requestBody": {
           "required": true,
@@ -305,6 +395,16 @@
               }
             }
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
           "422": {
             "description": "Validation Error",
             "content": {
@@ -321,47 +421,10 @@
         "tags": [
           "sessions"
         ],
-        "summary": "List conversation threads for a patient",
-        "description": "List a patient's threads, newest first. A ``phone`` or ``patient_id`` is required.",
+        "summary": "List your conversation threads",
+        "description": "List the caller's threads, most recently used first.",
         "operationId": "list_sessions_sessions_get",
         "parameters": [
-          {
-            "name": "phone",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Caller phone filter.",
-              "title": "Phone"
-            },
-            "description": "Caller phone filter."
-          },
-          {
-            "name": "patient_id",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string",
-                  "format": "uuid"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Patient id filter.",
-              "title": "Patient Id"
-            },
-            "description": "Patient id filter."
-          },
           {
             "name": "limit",
             "in": "query",
@@ -401,6 +464,16 @@
               }
             }
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
           "422": {
             "description": "Validation Error",
             "content": {
@@ -419,7 +492,7 @@
         "tags": [
           "sessions"
         ],
-        "summary": "Fetch a conversation thread",
+        "summary": "Fetch one of your threads",
         "description": "Fetch a thread; ``?include=messages`` embeds its messages.",
         "operationId": "get_session_by_id_sessions__session_id__get",
         "parameters": [
@@ -462,6 +535,16 @@
               }
             }
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
           "404": {
             "content": {
               "application/json": {
@@ -488,8 +571,8 @@
         "tags": [
           "sessions"
         ],
-        "summary": "Delete a conversation thread",
-        "description": "Delete a thread and cascade its messages.",
+        "summary": "Delete one of your threads",
+        "description": "Delete a thread and its messages.",
         "operationId": "delete_session_sessions__session_id__delete",
         "parameters": [
           {
@@ -506,6 +589,16 @@
         "responses": {
           "204": {
             "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
           },
           "404": {
             "content": {
@@ -536,7 +629,7 @@
           "chat"
         ],
         "summary": "One synchronous chat turn",
-        "description": "Run the pipeline, persist the turn, close the CAG loop, and return the result.",
+        "description": "Run the pipeline, save the turn, and return the result.",
         "operationId": "chat_chat_post",
         "requestBody": {
           "content": {
@@ -555,6 +648,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ChatResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             }
@@ -588,7 +691,7 @@
           "chat"
         ],
         "summary": "One chat turn, streamed over SSE",
-        "description": "Stream the same pipeline as ``routing``/``delta``/``final``/``error`` SSE events.",
+        "description": "Stream the same pipeline as ``routing``/``delta``/``final``/``error`` events.",
         "operationId": "chat_stream_chat_stream_post",
         "requestBody": {
           "content": {
@@ -604,8 +707,26 @@
           "200": {
             "description": "Successful Response",
             "content": {
+              "text/event-stream": {}
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
               }
             }
           },
@@ -628,7 +749,7 @@
           "chat"
         ],
         "summary": "Read a session's message history",
-        "description": "Return persisted messages for a session, oldest first, paginated.",
+        "description": "Return one page of messages, oldest first. The first page is the latest one.",
         "operationId": "chat_history_chat_history_get",
         "parameters": [
           {
@@ -662,9 +783,11 @@
             "schema": {
               "type": "integer",
               "minimum": 0,
+              "description": "Messages to skip, newest first.",
               "default": 0,
               "title": "Offset"
-            }
+            },
+            "description": "Messages to skip, newest first."
           }
         ],
         "responses": {
@@ -677,6 +800,16 @@
                 }
               }
             }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
           },
           "404": {
             "content": {
@@ -734,6 +867,16 @@
               }
             }
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
           "404": {
             "content": {
               "application/json": {
@@ -782,6 +925,16 @@
         "responses": {
           "204": {
             "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
           },
           "404": {
             "content": {
@@ -832,7 +985,7 @@
           "meta"
         ],
         "summary": "Service landing",
-        "description": "Return the service name and version. Not a counted API endpoint.",
+        "description": "Return the service name and version.",
         "operationId": "root__get",
         "responses": {
           "200": {
@@ -851,6 +1004,76 @@
   },
   "components": {
     "schemas": {
+      "AppointmentResponse": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "department": {
+            "type": "string",
+            "title": "Department"
+          },
+          "status": {
+            "$ref": "#/components/schemas/AppointmentStatus"
+          },
+          "scheduled_for": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Scheduled For"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "department",
+          "status",
+          "scheduled_for"
+        ],
+        "title": "AppointmentResponse",
+        "description": "One of the signed-in patient's appointments."
+      },
+      "AppointmentStatus": {
+        "type": "string",
+        "enum": [
+          "scheduled",
+          "completed",
+          "cancelled",
+          "no_show"
+        ],
+        "title": "AppointmentStatus",
+        "description": "Lifecycle state of an appointment."
+      },
+      "CallerResponse": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "none",
+              "guest",
+              "patient"
+            ],
+            "title": "Kind"
+          },
+          "patient": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PatientResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind"
+        ],
+        "title": "CallerResponse",
+        "description": "Who the session cookie belongs to. Having no session is a normal answer."
+      },
       "ChatHistoryResponse": {
         "properties": {
           "session_id": {
@@ -925,21 +1148,9 @@
           },
           "message": {
             "type": "string",
-            "maxLength": 4000,
+            "maxLength": 2000,
             "minLength": 1,
             "title": "Message"
-          },
-          "phone": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Phone",
-            "description": "Caller phone; resolved to identity."
           }
         },
         "type": "object",
@@ -1057,6 +1268,83 @@
         "title": "Check",
         "description": "The outcome of a single readiness dependency check."
       },
+      "CodeRequest": {
+        "properties": {
+          "phone": {
+            "type": "string",
+            "maxLength": 32,
+            "title": "Phone",
+            "description": "Phone number in any format."
+          }
+        },
+        "type": "object",
+        "required": [
+          "phone"
+        ],
+        "title": "CodeRequest",
+        "description": "Body for ``POST /auth/code``."
+      },
+      "CodeResponse": {
+        "properties": {
+          "expires_in": {
+            "type": "integer",
+            "title": "Expires In",
+            "description": "Seconds until the code expires."
+          },
+          "demo_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Demo Code",
+            "description": "The code itself, only when demo delivery is configured."
+          }
+        },
+        "type": "object",
+        "required": [
+          "expires_in"
+        ],
+        "title": "CodeResponse",
+        "description": "Confirms a code was sent. Identical whether or not the number is known."
+      },
+      "CodeVerify": {
+        "properties": {
+          "phone": {
+            "type": "string",
+            "maxLength": 32,
+            "title": "Phone"
+          },
+          "code": {
+            "type": "string",
+            "pattern": "^\\d{6}$",
+            "title": "Code"
+          },
+          "full_name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Full Name",
+            "description": "Display name, saved once verified."
+          }
+        },
+        "type": "object",
+        "required": [
+          "phone",
+          "code"
+        ],
+        "title": "CodeVerify",
+        "description": "Body for ``POST /auth/verify``."
+      },
       "ConfigResponse": {
         "properties": {
           "app_name": {
@@ -1071,17 +1359,26 @@
             "type": "string",
             "title": "Version"
           },
-          "log_level": {
+          "hospital_name": {
             "type": "string",
-            "title": "Log Level"
+            "title": "Hospital Name"
+          },
+          "hospital_timezone": {
+            "type": "string",
+            "title": "Hospital Timezone"
+          },
+          "assistant_mode": {
+            "type": "string",
+            "enum": [
+              "live",
+              "demo",
+              "fake"
+            ],
+            "title": "Assistant Mode",
+            "description": "'demo' means replies come from the offline demo model."
           },
           "features": {
-            "additionalProperties": {
-              "type": "boolean"
-            },
-            "type": "object",
-            "title": "Features",
-            "description": "Feature-flag map describing which capabilities are enabled."
+            "$ref": "#/components/schemas/Features"
           }
         },
         "type": "object",
@@ -1089,10 +1386,13 @@
           "app_name",
           "app_env",
           "version",
-          "log_level"
+          "hospital_name",
+          "hospital_timezone",
+          "assistant_mode",
+          "features"
         ],
         "title": "ConfigResponse",
-        "description": "Non-secret runtime configuration exposed for diagnostics and the UI.\n\nThis model intentionally contains no secrets, connection strings, or API\nkeys. Only values safe to display to any client belong here."
+        "description": "Runtime configuration that is safe to show to any visitor."
       },
       "ErrorDetail": {
         "properties": {
@@ -1135,6 +1435,35 @@
         ],
         "title": "ErrorEnvelope",
         "description": "The consistent error response shape returned by every endpoint."
+      },
+      "Features": {
+        "properties": {
+          "patient_records": {
+            "type": "boolean",
+            "title": "Patient Records"
+          },
+          "knowledge_base": {
+            "type": "boolean",
+            "title": "Knowledge Base"
+          },
+          "answer_cache": {
+            "type": "boolean",
+            "title": "Answer Cache"
+          },
+          "web_search": {
+            "type": "boolean",
+            "title": "Web Search"
+          }
+        },
+        "type": "object",
+        "required": [
+          "patient_records",
+          "knowledge_base",
+          "answer_cache",
+          "web_search"
+        ],
+        "title": "Features",
+        "description": "Which capabilities this deployment has configured."
       },
       "FieldError": {
         "properties": {
@@ -1183,86 +1512,6 @@
         "title": "LivenessResponse",
         "description": "Result of a liveness probe. Always cheap and dependency-free."
       },
-      "MessageResponse": {
-        "properties": {
-          "id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Id"
-          },
-          "session_id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Session Id"
-          },
-          "role": {
-            "$ref": "#/components/schemas/MessageRole"
-          },
-          "content": {
-            "type": "string",
-            "title": "Content"
-          },
-          "metadata": {
-            "additionalProperties": true,
-            "type": "object",
-            "title": "Metadata"
-          },
-          "created_at": {
-            "type": "string",
-            "format": "date-time",
-            "title": "Created At"
-          }
-        },
-        "type": "object",
-        "required": [
-          "id",
-          "session_id",
-          "role",
-          "content",
-          "metadata",
-          "created_at"
-        ],
-        "title": "MessageResponse",
-        "description": "A message embedded in a session detail response."
-      },
-      "MessageRole": {
-        "type": "string",
-        "enum": [
-          "user",
-          "assistant",
-          "system"
-        ],
-        "title": "MessageRole",
-        "description": "Author role of a conversation message."
-      },
-      "PatientCreate": {
-        "properties": {
-          "phone": {
-            "type": "string",
-            "title": "Phone",
-            "description": "Phone number in any format; normalized to E.164."
-          },
-          "full_name": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 200
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Full Name",
-            "description": "Optional display name; updated on an existing patient."
-          }
-        },
-        "type": "object",
-        "required": [
-          "phone"
-        ],
-        "title": "PatientCreate",
-        "description": "Body for ``POST /patients`` (upsert by phone)."
-      },
       "PatientResponse": {
         "properties": {
           "id": {
@@ -1301,7 +1550,7 @@
           "created_at"
         ],
         "title": "PatientResponse",
-        "description": "Single-record patient response, including own-identity fields."
+        "description": "The signed-in patient's own record."
       },
       "PatientStatus": {
         "type": "string",
@@ -1313,6 +1562,22 @@
         ],
         "title": "PatientStatus",
         "description": "Clinical status shown in the CRM reply."
+      },
+      "PatientUpdate": {
+        "properties": {
+          "full_name": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Full Name"
+          }
+        },
+        "type": "object",
+        "required": [
+          "full_name"
+        ],
+        "title": "PatientUpdate",
+        "description": "Body for ``PATCH /patients/me``."
       },
       "ReadinessResponse": {
         "properties": {
@@ -1327,7 +1592,7 @@
             },
             "type": "array",
             "title": "Checks",
-            "description": "One entry per registered dependency check; empty in Phase 0."
+            "description": "One entry per registered dependency check."
           }
         },
         "type": "object",
@@ -1358,18 +1623,6 @@
       },
       "SessionCreate": {
         "properties": {
-          "phone": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Phone",
-            "description": "Optional caller phone; if it resolves, the session is associated."
-          },
           "title": {
             "anyOf": [
               {
@@ -1381,7 +1634,7 @@
               }
             ],
             "title": "Title",
-            "description": "Optional thread title; a default is applied when omitted."
+            "description": "Optional title. By default a thread is named after its first message."
           }
         },
         "type": "object",
@@ -1394,18 +1647,6 @@
             "type": "string",
             "format": "uuid",
             "title": "Id"
-          },
-          "patient_id": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "uuid"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Patient Id"
           },
           "title": {
             "type": "string",
@@ -1425,7 +1666,7 @@
             "anyOf": [
               {
                 "items": {
-                  "$ref": "#/components/schemas/MessageResponse"
+                  "$ref": "#/components/schemas/ChatMessageResponse"
                 },
                 "type": "array"
               },
@@ -1434,19 +1675,18 @@
               }
             ],
             "title": "Messages",
-            "description": "Present only when messages are requested; otherwise null."
+            "description": "Present only when requested; otherwise null."
           }
         },
         "type": "object",
         "required": [
           "id",
-          "patient_id",
           "title",
           "created_at",
           "updated_at"
         ],
         "title": "SessionDetailResponse",
-        "description": "Session with optionally embedded messages (``?include=messages``)."
+        "description": "A thread with optionally embedded messages (``?include=messages``)."
       },
       "SessionResponse": {
         "properties": {
@@ -1454,18 +1694,6 @@
             "type": "string",
             "format": "uuid",
             "title": "Id"
-          },
-          "patient_id": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "uuid"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Patient Id"
           },
           "title": {
             "type": "string",
@@ -1485,13 +1713,12 @@
         "type": "object",
         "required": [
           "id",
-          "patient_id",
           "title",
           "created_at",
           "updated_at"
         ],
         "title": "SessionResponse",
-        "description": "A conversation thread. Contains no patient PII."
+        "description": "A conversation thread."
       },
       "SummarizeResponse": {
         "properties": {
@@ -1563,6 +1790,18 @@
             "additionalProperties": true,
             "type": "object",
             "title": "Data"
+          },
+          "ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ms",
+            "description": "Time spent in this step."
           }
         },
         "type": "object",
@@ -1630,6 +1869,13 @@
           "type": {
             "type": "string",
             "title": "Error Type"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "ctx": {
+            "type": "object",
+            "title": "Context"
           }
         },
         "type": "object",

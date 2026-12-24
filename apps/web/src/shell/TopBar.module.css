@@ -1,0 +1,88 @@
+.bar {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-height: 3.75rem;
+  padding: 0.5rem 1.25rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.menu,
+.brand {
+  display: none;
+}
+
+.hospital {
+  flex: 1;
+  font-weight: 600;
+}
+
+.demo {
+  padding: 0.25rem 0.625rem;
+  border: 1.5px dashed var(--line-strong);
+  border-radius: var(--radius-s);
+  color: var(--ink-soft);
+  font-size: var(--small);
+}
+
+.demo:hover {
+  color: var(--ink);
+}
+
+.emergency {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 2.75rem;
+  padding: 0 0.875rem;
+  border-radius: var(--radius);
+  background: var(--alert);
+  color: #fff;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.emergency:hover {
+  background: var(--alert-hover);
+}
+
+.emergency span:last-child::first-letter {
+  text-transform: capitalize;
+}
+
+@media (max-width: 860px) {
+  .bar {
+    padding: 0.5rem 0.75rem;
+  }
+
+  .menu {
+    display: grid;
+    place-items: center;
+    width: 2.75rem;
+    height: 2.75rem;
+  }
+
+  .brand {
+    display: block;
+    flex: 1;
+  }
+
+  .hospital,
+  .wide {
+    display: none;
+  }
+}
+
+@media (max-width: 420px) {
+  .brand [lang='si'] {
+    display: none;
+  }
+}
+
+/* The smallest phones have room for the mark but not the name. */
+@media (max-width: 370px) {
+  .brand img ~ span {
+    display: none;
+  }
+}

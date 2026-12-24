@@ -33,10 +33,7 @@ export interface paths {
         };
         /**
          * Readiness probe
-         * @description Aggregate the readiness-check registry and set the HTTP status.
-         *
-         *     Returns ``503`` when any dependency check fails so orchestrators treat the
-         *     instance as not-ready without parsing the body.
+         * @description Run every dependency check. Returns ``503`` when any of them fails.
          */
         get: operations["readiness_health_ready_get"];
         put?: never;
@@ -56,9 +53,7 @@ export interface paths {
         };
         /**
          * Non-secret runtime configuration
-         * @description Return runtime configuration safe to expose to any client.
-         *
-         *     Secrets, API keys, and connection strings are never included.
+         * @description Return what the interface needs to describe this deployment. Never any secret.
          */
         get: operations["config_config_get"];
         put?: never;
@@ -69,7 +64,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/patients": {
+    "/auth/session": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Who is signed in
+         * @description Describe the caller. Unlike the protected endpoints, this never returns a 401.
+         */
+        get: operations["current_session_auth_session_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/guest": {
         parameters: {
             query?: never;
             header?: never;
@@ -79,52 +94,107 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Create or update a patient by phone
-         * @description Upsert by phone: ``201`` when created, ``200`` when an existing row is updated.
+         * Start an anonymous session
+         * @description Let someone ask general questions without an account. Guests cannot see records.
          */
-        post: operations["upsert_patient_patients_post"];
+        post: operations["start_guest_auth_guest_post"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/patients/{patient_id}": {
+    "/auth/code": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /**
-         * Fetch a patient by id
-         * @description Return a patient by UUID, or ``404`` if absent.
-         */
-        get: operations["get_patient_patients__patient_id__get"];
+        get?: never;
         put?: never;
-        post?: never;
         /**
-         * Erase a patient (PDPA right to erasure)
-         * @description Hard-delete a patient and cascade appointments, sessions, and messages.
+         * Send a one-time sign-in code
+         * @description Send a code to the number. The reply never reveals whether it is registered.
          */
-        delete: operations["delete_patient_patients__patient_id__delete"];
+        post: operations["request_code_auth_code_post"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/patients/by-phone/{phone}": {
+    "/auth/verify": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
+        get?: never;
+        put?: never;
         /**
-         * Resolve a patient by phone
-         * @description Resolve identity by phone (E.164-normalized), or ``404`` if absent.
+         * Exchange a code for a signed-in session
+         * @description Verify the code, create the patient on first sign-in, and set the session cookie.
          */
-        get: operations["get_patient_by_phone_patients_by_phone__phone__get"];
+        post: operations["verify_code_auth_verify_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/logout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * End the session
+         * @description Clear the session cookie.
+         */
+        post: operations["sign_out_auth_logout_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/patients/me": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read your own record */
+        get: operations["get_me_patients_me_get"];
+        put?: never;
+        post?: never;
+        /**
+         * Erase your record (PDPA erasure)
+         * @description Hard-delete the patient with every appointment, thread, and message.
+         */
+        delete: operations["erase_me_patients_me_delete"];
+        options?: never;
+        head?: never;
+        /** Update your display name */
+        patch: operations["update_me_patients_me_patch"];
+        trace?: never;
+    };
+    "/patients/me/appointments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List your appointments */
+        get: operations["get_my_appointments_patients_me_appointments_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -141,17 +211,14 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * List conversation threads for a patient
-         * @description List a patient's threads, newest first. A ``phone`` or ``patient_id`` is required.
+         * List your conversation threads
+         * @description List the caller's threads, most recently used first.
          */
         get: operations["list_sessions_sessions_get"];
         put?: never;
         /**
          * Create a conversation thread
-         * @description Create a thread, associating a patient when the phone resolves.
-         *
-         *     An identified patient is capped at ``max_sessions_per_patient`` threads; over
-         *     the cap the request is rejected with ``409`` rather than growing unbounded.
+         * @description Create a thread owned by the caller, up to ``max_sessions_per_patient``.
          */
         post: operations["create_session_sessions_post"];
         delete?: never;
@@ -168,15 +235,15 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Fetch a conversation thread
+         * Fetch one of your threads
          * @description Fetch a thread; ``?include=messages`` embeds its messages.
          */
         get: operations["get_session_by_id_sessions__session_id__get"];
         put?: never;
         post?: never;
         /**
-         * Delete a conversation thread
-         * @description Delete a thread and cascade its messages.
+         * Delete one of your threads
+         * @description Delete a thread and its messages.
          */
         delete: operations["delete_session_sessions__session_id__delete"];
         options?: never;
@@ -195,7 +262,7 @@ export interface paths {
         put?: never;
         /**
          * One synchronous chat turn
-         * @description Run the pipeline, persist the turn, close the CAG loop, and return the result.
+         * @description Run the pipeline, save the turn, and return the result.
          */
         post: operations["chat_chat_post"];
         delete?: never;
@@ -215,7 +282,7 @@ export interface paths {
         put?: never;
         /**
          * One chat turn, streamed over SSE
-         * @description Stream the same pipeline as ``routing``/``delta``/``final``/``error`` SSE events.
+         * @description Stream the same pipeline as ``routing``/``delta``/``final``/``error`` events.
          */
         post: operations["chat_stream_chat_stream_post"];
         delete?: never;
@@ -233,7 +300,7 @@ export interface paths {
         };
         /**
          * Read a session's message history
-         * @description Return persisted messages for a session, oldest first, paginated.
+         * @description Return one page of messages, oldest first. The first page is the latest one.
          */
         get: operations["chat_history_chat_history_get"];
         put?: never;
@@ -313,7 +380,7 @@ export interface paths {
         };
         /**
          * Service landing
-         * @description Return the service name and version. Not a counted API endpoint.
+         * @description Return the service name and version.
          */
         get: operations["root__get"];
         put?: never;
@@ -328,6 +395,43 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * AppointmentResponse
+         * @description One of the signed-in patient's appointments.
+         */
+        AppointmentResponse: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Department */
+            department: string;
+            status: components["schemas"]["AppointmentStatus"];
+            /**
+             * Scheduled For
+             * Format: date-time
+             */
+            scheduled_for: string;
+        };
+        /**
+         * AppointmentStatus
+         * @description Lifecycle state of an appointment.
+         * @enum {string}
+         */
+        AppointmentStatus: "scheduled" | "completed" | "cancelled" | "no_show";
+        /**
+         * CallerResponse
+         * @description Who the session cookie belongs to. Having no session is a normal answer.
+         */
+        CallerResponse: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "none" | "guest" | "patient";
+            patient?: components["schemas"]["PatientResponse"] | null;
+        };
         /**
          * ChatHistoryResponse
          * @description Paginated message history for a session, oldest first.
@@ -379,11 +483,6 @@ export interface components {
             session_id: string;
             /** Message */
             message: string;
-            /**
-             * Phone
-             * @description Caller phone; resolved to identity.
-             */
-            phone?: string | null;
         };
         /**
          * ChatResponse
@@ -427,11 +526,50 @@ export interface components {
             detail?: string | null;
         };
         /**
+         * CodeRequest
+         * @description Body for ``POST /auth/code``.
+         */
+        CodeRequest: {
+            /**
+             * Phone
+             * @description Phone number in any format.
+             */
+            phone: string;
+        };
+        /**
+         * CodeResponse
+         * @description Confirms a code was sent. Identical whether or not the number is known.
+         */
+        CodeResponse: {
+            /**
+             * Expires In
+             * @description Seconds until the code expires.
+             */
+            expires_in: number;
+            /**
+             * Demo Code
+             * @description The code itself, only when demo delivery is configured.
+             */
+            demo_code?: string | null;
+        };
+        /**
+         * CodeVerify
+         * @description Body for ``POST /auth/verify``.
+         */
+        CodeVerify: {
+            /** Phone */
+            phone: string;
+            /** Code */
+            code: string;
+            /**
+             * Full Name
+             * @description Display name, saved once verified.
+             */
+            full_name?: string | null;
+        };
+        /**
          * ConfigResponse
-         * @description Non-secret runtime configuration exposed for diagnostics and the UI.
-         *
-         *     This model intentionally contains no secrets, connection strings, or API
-         *     keys. Only values safe to display to any client belong here.
+         * @description Runtime configuration that is safe to show to any visitor.
          */
         ConfigResponse: {
             /** App Name */
@@ -440,15 +578,17 @@ export interface components {
             app_env: string;
             /** Version */
             version: string;
-            /** Log Level */
-            log_level: string;
+            /** Hospital Name */
+            hospital_name: string;
+            /** Hospital Timezone */
+            hospital_timezone: string;
             /**
-             * Features
-             * @description Feature-flag map describing which capabilities are enabled.
+             * Assistant Mode
+             * @description 'demo' means replies come from the offline demo model.
+             * @enum {string}
              */
-            features?: {
-                [key: string]: boolean;
-            };
+            assistant_mode: "live" | "demo" | "fake";
+            features: components["schemas"]["Features"];
         };
         /**
          * ErrorDetail
@@ -477,6 +617,20 @@ export interface components {
          */
         ErrorEnvelope: {
             error: components["schemas"]["ErrorDetail"];
+        };
+        /**
+         * Features
+         * @description Which capabilities this deployment has configured.
+         */
+        Features: {
+            /** Patient Records */
+            patient_records: boolean;
+            /** Knowledge Base */
+            knowledge_base: boolean;
+            /** Answer Cache */
+            answer_cache: boolean;
+            /** Web Search */
+            web_search: boolean;
         };
         /**
          * FieldError
@@ -512,58 +666,8 @@ export interface components {
             status: "alive";
         };
         /**
-         * MessageResponse
-         * @description A message embedded in a session detail response.
-         */
-        MessageResponse: {
-            /**
-             * Id
-             * Format: uuid
-             */
-            id: string;
-            /**
-             * Session Id
-             * Format: uuid
-             */
-            session_id: string;
-            role: components["schemas"]["MessageRole"];
-            /** Content */
-            content: string;
-            /** Metadata */
-            metadata: {
-                [key: string]: unknown;
-            };
-            /**
-             * Created At
-             * Format: date-time
-             */
-            created_at: string;
-        };
-        /**
-         * MessageRole
-         * @description Author role of a conversation message.
-         * @enum {string}
-         */
-        MessageRole: "user" | "assistant" | "system";
-        /**
-         * PatientCreate
-         * @description Body for ``POST /patients`` (upsert by phone).
-         */
-        PatientCreate: {
-            /**
-             * Phone
-             * @description Phone number in any format; normalized to E.164.
-             */
-            phone: string;
-            /**
-             * Full Name
-             * @description Optional display name; updated on an existing patient.
-             */
-            full_name?: string | null;
-        };
-        /**
          * PatientResponse
-         * @description Single-record patient response, including own-identity fields.
+         * @description The signed-in patient's own record.
          */
         PatientResponse: {
             /**
@@ -591,6 +695,14 @@ export interface components {
          */
         PatientStatus: "stable" | "admitted" | "critical" | "discharged";
         /**
+         * PatientUpdate
+         * @description Body for ``PATCH /patients/me``.
+         */
+        PatientUpdate: {
+            /** Full Name */
+            full_name: string;
+        };
+        /**
          * ReadinessResponse
          * @description Aggregate readiness state and the individual dependency checks.
          */
@@ -602,7 +714,7 @@ export interface components {
             ready: boolean;
             /**
              * Checks
-             * @description One entry per registered dependency check; empty in Phase 0.
+             * @description One entry per registered dependency check.
              */
             checks?: components["schemas"]["Check"][];
         };
@@ -622,19 +734,14 @@ export interface components {
          */
         SessionCreate: {
             /**
-             * Phone
-             * @description Optional caller phone; if it resolves, the session is associated.
-             */
-            phone?: string | null;
-            /**
              * Title
-             * @description Optional thread title; a default is applied when omitted.
+             * @description Optional title. By default a thread is named after its first message.
              */
             title?: string | null;
         };
         /**
          * SessionDetailResponse
-         * @description Session with optionally embedded messages (``?include=messages``).
+         * @description A thread with optionally embedded messages (``?include=messages``).
          */
         SessionDetailResponse: {
             /**
@@ -642,8 +749,6 @@ export interface components {
              * Format: uuid
              */
             id: string;
-            /** Patient Id */
-            patient_id: string | null;
             /** Title */
             title: string;
             /**
@@ -658,13 +763,13 @@ export interface components {
             updated_at: string;
             /**
              * Messages
-             * @description Present only when messages are requested; otherwise null.
+             * @description Present only when requested; otherwise null.
              */
-            messages?: components["schemas"]["MessageResponse"][] | null;
+            messages?: components["schemas"]["ChatMessageResponse"][] | null;
         };
         /**
          * SessionResponse
-         * @description A conversation thread. Contains no patient PII.
+         * @description A conversation thread.
          */
         SessionResponse: {
             /**
@@ -672,8 +777,6 @@ export interface components {
              * Format: uuid
              */
             id: string;
-            /** Patient Id */
-            patient_id: string | null;
             /** Title */
             title: string;
             /**
@@ -723,6 +826,11 @@ export interface components {
             data: {
                 [key: string]: unknown;
             };
+            /**
+             * Ms
+             * @description Time spent in this step.
+             */
+            ms?: number | null;
         };
         /**
          * UsageResponse
@@ -748,6 +856,10 @@ export interface components {
             msg: string;
             /** Error Type */
             type: string;
+            /** Input */
+            input?: unknown;
+            /** Context */
+            ctx?: Record<string, never>;
         };
     };
     responses: never;
@@ -827,46 +939,11 @@ export interface operations {
             };
         };
     };
-    upsert_patient_patients_post: {
+    current_session_auth_session_get: {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["PatientCreate"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PatientResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_patient_patients__patient_id__get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                patient_id: string;
-            };
             cookie?: never;
         };
         requestBody?: never;
@@ -877,36 +954,16 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["PatientResponse"];
-                };
-            };
-            /** @description Not Found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["CallerResponse"];
                 };
             };
         };
     };
-    delete_patient_patients__patient_id__delete: {
+    start_guest_auth_guest_post: {
         parameters: {
             query?: never;
             header?: never;
-            path: {
-                patient_id: string;
-            };
+            path?: never;
             cookie?: never;
         };
         requestBody?: never;
@@ -918,8 +975,65 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Not Found */
-            404: {
+        };
+    };
+    request_code_auth_code_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CodeRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodeResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    verify_code_auth_verify_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CodeVerify"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PatientResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -938,13 +1052,29 @@ export interface operations {
             };
         };
     };
-    get_patient_by_phone_patients_by_phone__phone__get: {
+    sign_out_auth_logout_post: {
         parameters: {
             query?: never;
             header?: never;
-            path: {
-                phone: string;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
+        };
+    };
+    get_me_patients_me_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
             cookie?: never;
         };
         requestBody?: never;
@@ -958,8 +1088,68 @@ export interface operations {
                     "application/json": components["schemas"]["PatientResponse"];
                 };
             };
-            /** @description Not Found */
-            404: {
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    erase_me_patients_me_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    update_me_patients_me_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatientUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PatientResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -978,13 +1168,38 @@ export interface operations {
             };
         };
     };
+    get_my_appointments_patients_me_appointments_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppointmentResponse"][];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     list_sessions_sessions_get: {
         parameters: {
             query?: {
-                /** @description Caller phone filter. */
-                phone?: string | null;
-                /** @description Patient id filter. */
-                patient_id?: string | null;
                 limit?: number;
                 offset?: number;
             };
@@ -1001,6 +1216,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SessionResponse"][];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Validation Error */
@@ -1036,6 +1260,15 @@ export interface operations {
                     "application/json": components["schemas"]["SessionResponse"];
                 };
             };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -1067,6 +1300,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SessionDetailResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Not Found */
@@ -1106,6 +1348,15 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
             };
             /** @description Not Found */
             404: {
@@ -1149,6 +1400,15 @@ export interface operations {
                     "application/json": components["schemas"]["ChatResponse"];
                 };
             };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description Not Found */
             404: {
                 headers: {
@@ -1188,7 +1448,25 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "text/event-stream": unknown;
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Validation Error */
@@ -1208,6 +1486,7 @@ export interface operations {
                 /** @description Session to read. */
                 session_id: string;
                 limit?: number;
+                /** @description Messages to skip, newest first. */
                 offset?: number;
             };
             header?: never;
@@ -1223,6 +1502,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ChatHistoryResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Not Found */
@@ -1266,6 +1554,15 @@ export interface operations {
                     "application/json": components["schemas"]["SummarizeResponse"];
                 };
             };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description Not Found */
             404: {
                 headers: {
@@ -1304,6 +1601,15 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
             };
             /** @description Not Found */
             404: {

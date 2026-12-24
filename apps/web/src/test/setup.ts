@@ -1,23 +1,34 @@
-// Global test setup: jest-dom matchers and the MSW server lifecycle. The server
-// intercepts fetch so every test runs against mocked API endpoints without a
-// backend. `onUnhandledRequest: 'error'` keeps tests honest — an un-mocked call
-// fails loudly rather than hitting the network.
-
 import '@testing-library/jest-dom/vitest';
-import { cleanup } from '@testing-library/react';
-import { afterAll, afterEach, beforeAll } from 'vitest';
 
-import { server } from './server';
+import { cleanup } from '@testing-library/react';
+import { afterAll, afterEach, beforeAll, beforeEach } from 'vitest';
+
+import { useConversation } from '../state/conversation';
+import { useDialogs } from '../state/dialogs';
+import { backend, server } from './backend';
+
+// jsdom has neither of these.
+HTMLDialogElement.prototype.showModal = function showModal() {
+  this.open = true;
+};
+HTMLDialogElement.prototype.close = function close() {
+  this.open = false;
+};
+window.matchMedia = (query: string) => ({ matches: query === '(pointer: fine)' }) as MediaQueryList;
 
 beforeAll(() => {
   server.listen({ onUnhandledRequest: 'error' });
 });
-
+beforeEach(() => {
+  backend.reset();
+  window.history.replaceState(null, '', '/');
+  useConversation.setState({ threadId: null, view: 0 });
+  useDialogs.setState({ open: null, afterSignIn: null });
+});
 afterEach(() => {
   cleanup();
   server.resetHandlers();
 });
-
 afterAll(() => {
   server.close();
 });
