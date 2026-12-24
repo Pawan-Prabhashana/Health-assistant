@@ -1,0 +1,67 @@
+# Local stack, loaded automatically by a plain `docker compose up`.
+#
+# Adds Postgres and Qdrant, seeds demo patients, and shows sign-in codes on screen
+# instead of sending an SMS. No keys are needed. Never use this file in production.
+
+x-local: &local
+  SAHANA_APP_ENV: development
+  SAHANA_LOG_JSON: "false"
+  SAHANA_DATABASE_URL: postgresql+asyncpg://sahana:sahana@postgres:5432/sahana
+  SAHANA_DATABASE_MIGRATION_URL: postgresql+asyncpg://sahana:sahana@postgres:5432/sahana
+  SAHANA_QDRANT_URL: http://qdrant:6333
+  SAHANA_QDRANT_API_KEY: ""
+  SAHANA_SEED_DEMO_DATA: "true"
+  SAHANA_AUTH_CODE_DELIVERY: demo
+  SAHANA_AUTH_COOKIE_SECURE: "false"
+  SAHANA_AUTH_SECRET: local-only-secret-for-development-use
+
+services:
+  setup:
+    environment:
+      <<: *local
+    depends_on:
+      postgres:
+        condition: service_healthy
+      qdrant:
+        condition: service_healthy
+
+  api:
+    environment:
+      <<: *local
+    # Lets the api use a model running on this machine, such as Ollama.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+  postgres:
+    image: pgvector/pgvector:pg16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: sahana
+      POSTGRES_PASSWORD: sahana
+      POSTGRES_DB: sahana
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks: [sahana]
+    healthcheck:
+      # -h forces TCP, which the image opens only once initialisation is finished.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U sahana -d sahana"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  qdrant:
+    image: qdrant/qdrant:v1.21.0
+    restart: unless-stopped
+    volumes:
+      - qdrant_data:/qdrant/storage
+    networks: [sahana]
+    healthcheck:
+      # The image has no curl or wget, so bash opens the port itself.
+      test: ["CMD-SHELL", "bash -c ':> /dev/tcp/127.0.0.1/6333'"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  postgres_data:
+  qdrant_data:

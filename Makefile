@@ -1,66 +1,50 @@
-# Sahana developer task runner.
-# Backend targets run through uv; frontend targets through npm.
-
-API_DIR := apps/api
-WEB_DIR := apps/web
-
 .DEFAULT_GOAL := help
-.PHONY: help install lint format typecheck test migrate migrate-down seed ingest ingest-docker up down logs ps clean
+.PHONY: help up down logs smoke dev install format lint test check types
 
-help: ## List available targets
-	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) \
-		| awk 'BEGIN {FS = ":.*?## "}; {printf "  %-12s %s\n", $$1, $$2}'
+help: ## List the commands
+	@grep -E '^[a-z]+:.*## ' $(MAKEFILE_LIST) | awk -F ':.*## ' '{printf "  %-9s %s\n", $$1, $$2}'
 
-install: ## Install backend (uv) and frontend (npm) dependencies
-	cd $(API_DIR) && uv sync --extra dev
-	cd $(WEB_DIR) && npm ci
-
-lint: ## Lint backend (ruff) and frontend (eslint)
-	cd $(API_DIR) && uv run ruff check
-	cd $(API_DIR) && uv run ruff format --check
-	cd $(WEB_DIR) && npm run lint
-	cd $(WEB_DIR) && npm run format:check
-
-format: ## Auto-format backend (ruff) and frontend (prettier)
-	cd $(API_DIR) && uv run ruff format
-	cd $(API_DIR) && uv run ruff check --fix
-	cd $(WEB_DIR) && npm run format
-
-typecheck: ## Type-check backend (mypy --strict) and frontend (tsc)
-	cd $(API_DIR) && uv run mypy --strict src
-	cd $(WEB_DIR) && npm run build
-
-test: ## Run the backend test suite
-	cd $(API_DIR) && uv run pytest
-
-migrate: ## Apply database migrations to head (Alembic, direct connection)
-	cd $(API_DIR) && uv run alembic upgrade head
-
-migrate-down: ## Reverse all database migrations (Alembic, direct connection)
-	cd $(API_DIR) && uv run alembic downgrade base
-
-seed: ## Populate idempotent demo data
-	cd $(API_DIR) && uv run python -m sahana_api.seed
-
-ingest: ## Ingest the knowledge base into Qdrant (idempotent; --recreate to rebuild)
-	cd $(API_DIR) && uv run python -m sahana_api.kb.ingest
-
-ingest-docker: ## Ingest the KB via the one-shot compose service (idempotent)
-	docker compose --profile tools run --rm ingest
-
-up: ## Build and start the container stack in the background
+up: ## Build and start the local stack on http://localhost:8080
 	docker compose up --build -d
 
-down: ## Stop and remove the container stack
+down: ## Stop the local stack
 	docker compose down
 
-logs: ## Follow container logs
-	docker compose logs -f
+logs: ## Follow the api logs
+	docker compose logs -f api
 
-ps: ## Show container status
-	docker compose ps
+smoke: ## Check the running stack from the outside
+	python3 scripts/smoke.py
 
-clean: ## Remove build artefacts and caches
-	rm -rf $(API_DIR)/.venv $(API_DIR)/.pytest_cache $(API_DIR)/.mypy_cache $(API_DIR)/.ruff_cache
-	rm -rf $(WEB_DIR)/dist $(WEB_DIR)/node_modules
-	find $(API_DIR) -type d -name __pycache__ -prune -exec rm -rf {} +
+dev: export SAHANA_DATABASE_URL = postgresql+asyncpg://sahana:sahana@localhost:55432/sahana
+dev: export SAHANA_DATABASE_MIGRATION_URL = $(SAHANA_DATABASE_URL)
+dev: export SAHANA_QDRANT_URL = http://localhost:56333
+dev: export SAHANA_AUTH_CODE_DELIVERY = demo
+dev: export SAHANA_AUTH_COOKIE_SECURE = false
+dev: export SAHANA_SEED_DEMO_DATA = true
+dev: ## Run the api with reload on port 8000 (then `npm run dev` in apps/web)
+	docker compose -f docker-compose.yml -f docker-compose.override.yml -f docker-compose.dev.yml \
+		up -d --wait postgres qdrant
+	cd apps/api && uv run python -m sahana_api.bootstrap && uv run uvicorn sahana_api.main:app --reload
+
+install: ## Install dependencies for both apps
+	cd apps/api && uv sync --extra dev
+	cd apps/web && npm ci
+
+format: ## Format both apps
+	cd apps/api && uv run ruff check --fix && uv run ruff format
+	cd apps/web && npm run format
+
+lint: ## Lint and type-check both apps
+	cd apps/api && uv run ruff check && uv run ruff format --check && uv run mypy
+	cd apps/web && npm run lint && npm run format:check && npx tsc --noEmit
+
+test: ## Run every test
+	cd apps/api && uv run pytest
+	cd apps/web && npm test
+
+check: lint test ## Everything CI checks before the stack test
+
+types: ## Regenerate the web client's API types
+	cd apps/api && uv run python -m sahana_api.openapi ../web/openapi.json
+	cd apps/web && npm run gen:api

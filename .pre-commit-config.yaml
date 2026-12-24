@@ -29,7 +29,7 @@ repos:
     hooks:
       - id: mypy-api
         name: mypy (api, strict)
-        entry: bash -c 'cd apps/api && uv run mypy --strict src'
+        entry: bash -c 'cd apps/api && uv run mypy'
         language: system
         types: [python]
         pass_filenames: false

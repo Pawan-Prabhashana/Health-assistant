@@ -1,0 +1,7 @@
+# Publishes the local data stores so `make dev` can run the api on this machine.
+# The ports are unusual on purpose, to stay clear of a Postgres already running here.
+services:
+  postgres:
+    ports: ["127.0.0.1:55432:5432"]
+  qdrant:
+    ports: ["127.0.0.1:56333:6333"]
