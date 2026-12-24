@@ -26,13 +26,16 @@ limited mobility, poor sensation, or existing wounds.
 
 ## Procedure Steps
 
-First, explain the inspection to the patient and obtain consent. Perform hand
-hygiene and put on gloves. With the patient's dignity protected, systematically
-examine the skin from head to toe, paying particular attention to bony
-prominences such as the heels, sacrum, elbows, and the back of the head. Assess
-each area for redness, warmth, swelling, breaks, moisture, and any change in
-colour or texture. For moles and lesions, note asymmetry, border irregularity,
-colour variation, diameter, and any recent change.
+1. Explain the inspection to the patient and obtain their consent.
+2. Perform hand hygiene and put on gloves.
+3. Protect the patient's privacy and dignity before uncovering any skin.
+4. Examine the skin from head to toe, paying particular attention to bony areas such
+   as the heels, sacrum, elbows, and the back of the head.
+5. Assess each area for redness, warmth, swelling, breaks, moisture, and any change in
+   colour or texture.
+6. For moles and lesions, note asymmetry, border irregularity, colour variation,
+   diameter, and any recent change.
+7. Record the findings and escalate anything new or suspicious the same day.
 
 ## Documentation and Escalation
 

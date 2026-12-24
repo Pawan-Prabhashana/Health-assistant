@@ -1,4 +1,4 @@
-"""Appointment repository (read by the CRM tool in a later phase)."""
+"""Appointment repository."""
 
 from __future__ import annotations
 

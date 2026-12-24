@@ -1,27 +1,29 @@
-"""Route-gated KNN-1 answer cache (CAG).
+"""Nearest-neighbour cache of knowledge-base answers (CAG).
 
-The CAG cache short-circuits repeat FAQs: a question is embedded with the local
-(fastembed) embedder, matched against the nearest cached entry, and the cached
-answer is returned only when it is similar enough, unexpired, and route-allowed.
+A question is embedded with the local model and compared with the closest question
+already answered. The stored answer is served only when it is similar enough, asks
+about the same specifics, has not expired, and came from an allowlisted route.
 
-Safety invariant (see ADR 0008): the cache holds only non-personalized,
-non-PII answers. ``store`` refuses any route not in the cacheable allowlist, and
-the allowlist excludes CRM (patient-specific) by default, so a personalized
-answer is never written to the cache and therefore never served from it.
+The cache is shared by every caller, so it may hold only answers that are right for
+anyone. ``store`` therefore refuses non-allowlisted routes and any question that
+contains something personal. See ADR 0008.
 """
 
 from __future__ import annotations
 
 import datetime
+import re
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
 from qdrant_client import AsyncQdrantClient
-from qdrant_client.models import PointIdsList, PointStruct
+from qdrant_client.models import PointStruct
 
 from sahana_api.embeddings.base import Embedder
 from sahana_api.logging import get_logger
+from sahana_api.text import content_words
 from sahana_api.vector.collections import ensure_collection
 
 _logger = get_logger("sahana_api.cag")
@@ -31,37 +33,27 @@ _POINT_NAMESPACE = uuid.uuid5(uuid.NAMESPACE_DNS, "cag.sahana.local")
 _QUESTION = "question"
 _ANSWER = "answer"
 _ROUTE = "route"
+_CITATIONS = "citations"
 _CREATED_AT = "created_at"
 _EXPIRES_AT = "expires_at"
 _HIT_COUNT = "hit_count"
 
-
-@dataclass(frozen=True)
-class CachedAnswer:
-    """A cache hit: the stored answer plus its metadata and match score."""
-
-    question: str
-    answer: str
-    route: str
-    created_at: datetime.datetime
-    expires_at: datetime.datetime | None
-    hit_count: int
-    score: float
+# Phone and identity numbers, record numbers, email addresses, self-introductions.
+_PERSONAL = re.compile(
+    r"\d[\d\s-]{6,}\d|\bP-\d{3,}\b|\S+@\S+\.\S+|\bmy name is\b|\bi am called\b", re.IGNORECASE
+)
 
 
 @dataclass(frozen=True)
 class CagCandidate:
-    """The nearest cached entry from a route-agnostic, ungated KNN-1 peek.
-
-    Unlike :meth:`CagCache.lookup`, a peek applies no threshold, TTL, or route
-    gating and does not mutate the cache; the decision graph gates it at the
-    fan-in (see ADR 0010).
-    """
+    """The nearest cached entry, before the decision graph gates it."""
 
     answer: str
     route: str
     score: float
     expired: bool
+    citations: tuple[str, ...] = ()
+    same_specifics: bool = True
 
 
 def _now() -> datetime.datetime:
@@ -69,12 +61,22 @@ def _now() -> datetime.datetime:
 
 
 def _point_id(question: str) -> str:
-    """Deterministic id per normalized question so repeats overwrite in place."""
+    """Deterministic id per normalized question, so repeats overwrite in place."""
     return str(uuid.uuid5(_POINT_NAMESPACE, question.strip().lower()))
 
 
+def asks_the_same_thing(question: str, cached_question: str) -> bool:
+    """Whether two questions name the same things.
+
+    Sentence embeddings place "ICU visiting hours" very close to "visiting hours",
+    yet the answers differ. Requiring the same content words keeps the speed of
+    vector search without that mistake.
+    """
+    return content_words(question) == content_words(cached_question)
+
+
 class CagCache:
-    """KNN-1 cache over ``sahana_cag`` with threshold, TTL, and route-gating."""
+    """Nearest-neighbour answer cache over one Qdrant collection."""
 
     def __init__(
         self,
@@ -94,22 +96,29 @@ class CagCache:
         self._cacheable_routes = frozenset(cacheable_routes)
         self._provisioned = False
 
-    def is_cacheable_route(self, route: str) -> bool:
-        """Whether answers from ``route`` may be cached."""
-        return route in self._cacheable_routes
-
     async def _ensure_collection(self) -> None:
-        """Provision the CAG collection on first use (idempotent)."""
         if not self._provisioned:
             await ensure_collection(
                 self._client, self._collection, dimension=self._embedder.dimension
             )
             self._provisioned = True
 
-    async def store(self, question: str, answer: str, route: str) -> bool:
-        """Cache an answer. Returns ``False`` (and stores nothing) for a non-allowlisted route."""
-        if not self.is_cacheable_route(route):
-            _logger.info("cag.store.rejected", route=route)
+    async def warm_up(self) -> None:
+        """Load the embedding model so the first question does not pay for it."""
+        try:
+            await self._embedder.embed(["warm up"])
+        except Exception as exc:  # the cache is optional, so startup must not fail
+            _logger.warning("cag.warm_up.failed", error=type(exc).__name__)
+
+    async def store(
+        self, question: str, answer: str, route: str, citations: Sequence[str] = ()
+    ) -> bool:
+        """Cache an answer. Returns ``False`` and stores nothing when it is not allowed."""
+        if route not in self._cacheable_routes:
+            _logger.info("cag.store.rejected", reason="route", route=route)
+            return False
+        if _PERSONAL.search(question) or not content_words(question):
+            _logger.info("cag.store.rejected", reason="personal_or_empty")
             return False
 
         await self._ensure_collection()
@@ -124,6 +133,7 @@ class CagCache:
             _QUESTION: question,
             _ANSWER: answer,
             _ROUTE: route,
+            _CITATIONS: list(citations),
             _CREATED_AT: created.isoformat(),
             _EXPIRES_AT: expires.isoformat() if expires is not None else None,
             _HIT_COUNT: 0,
@@ -135,11 +145,7 @@ class CagCache:
         return True
 
     async def record_hit(self, question: str) -> None:
-        """Increment ``hit_count`` on the entry nearest ``question`` (best-effort).
-
-        Called post-gate for a served cache hit; ``peek`` stays non-mutating so the
-        graph never has side effects. Failures are swallowed — this is accounting.
-        """
+        """Increment the hit count of the entry served for ``question`` (best effort)."""
         try:
             await self._ensure_collection()
             vector = (await self._embedder.embed([question]))[0]
@@ -153,23 +159,23 @@ class CagCache:
             await self._client.set_payload(
                 collection_name=self._collection, payload={_HIT_COUNT: hit_count}, points=[top.id]
             )
-        except Exception as exc:  # accounting must never break the response path
+        except Exception as exc:  # accounting must never break a response
             _logger.warning("cag.record_hit.failed", error=type(exc).__name__)
 
     async def peek(self, question: str) -> CagCandidate | None:
-        """Return the nearest cached candidate without gating or mutation.
+        """Return the nearest cached entry without gating or changing anything.
 
-        Applies no threshold, TTL, or route filter and does not increment
-        ``hit_count`` — the decision graph gates the candidate at its fan-in.
+        The cache only makes answers faster, so any failure here is a miss.
         """
-        await self._ensure_collection()
-        vector = (await self._embedder.embed([question]))[0]
-        response = await self._client.query_points(
-            collection_name=self._collection,
-            query=vector,
-            limit=1,
-            with_payload=True,
-        )
+        try:
+            await self._ensure_collection()
+            vector = (await self._embedder.embed([question]))[0]
+            response = await self._client.query_points(
+                collection_name=self._collection, query=vector, limit=1, with_payload=True
+            )
+        except Exception as exc:  # a cache failure must never break the turn
+            _logger.warning("cag.peek.failed", error=type(exc).__name__)
+            return None
         if not response.points:
             return None
 
@@ -185,56 +191,6 @@ class CagCache:
             route=str(payload[_ROUTE]),
             score=top.score,
             expired=expires_at is not None and _now() > expires_at,
-        )
-
-    async def lookup(self, question: str, route: str | None = None) -> CachedAnswer | None:
-        """Return a cached answer when one matches above threshold, unexpired, and route-allowed."""
-        await self._ensure_collection()
-        vector = (await self._embedder.embed([question]))[0]
-        response = await self._client.query_points(
-            collection_name=self._collection,
-            query=vector,
-            limit=1,
-            with_payload=True,
-        )
-        if not response.points:
-            return None
-
-        top = response.points[0]
-        if top.score < self._threshold:
-            return None
-
-        payload = top.payload or {}
-        stored_route = str(payload[_ROUTE])
-        if not self.is_cacheable_route(stored_route):
-            return None
-        if route is not None and stored_route != route:
-            return None
-
-        expires_at = (
-            datetime.datetime.fromisoformat(payload[_EXPIRES_AT])
-            if payload.get(_EXPIRES_AT) is not None
-            else None
-        )
-        if expires_at is not None and _now() > expires_at:
-            await self._client.delete(
-                collection_name=self._collection,
-                points_selector=PointIdsList(points=[top.id]),
-            )
-            return None
-
-        hit_count = int(payload[_HIT_COUNT]) + 1
-        await self._client.set_payload(
-            collection_name=self._collection,
-            payload={_HIT_COUNT: hit_count},
-            points=[top.id],
-        )
-        return CachedAnswer(
-            question=str(payload[_QUESTION]),
-            answer=str(payload[_ANSWER]),
-            route=stored_route,
-            created_at=datetime.datetime.fromisoformat(payload[_CREATED_AT]),
-            expires_at=expires_at,
-            hit_count=hit_count,
-            score=top.score,
+            citations=tuple(payload.get(_CITATIONS, ())),
+            same_specifics=asks_the_same_thing(question, str(payload[_QUESTION])),
         )

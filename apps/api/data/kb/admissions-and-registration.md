@@ -19,8 +19,9 @@ only need to provide their existing patient identification number.
 
 ## Outpatient Appointments
 
-Outpatient appointments can be booked at reception, by phone, or through the
-patient assistant. On the day of the appointment, check in at the department desk
+Outpatient appointments can be booked at the reception desk or by phone. The
+online assistant can show a signed-in patient their next appointment, but it cannot
+book, change, or cancel one. On the day of the appointment, check in at the department desk
 at least fifteen minutes early so vitals can be recorded before the consultation.
 
 ## Inpatient Admission

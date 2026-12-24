@@ -5,7 +5,7 @@ router spend, especially on refused queries: per-turn count and latency labelled
 by route and verdict, the verdict/route distribution, the CAG cache hit rate,
 LLM token and estimated-cost counters labelled by role and model, and error
 counts. ``/metrics`` is an operational endpoint (Prometheus text exposition), not
-one of the sixteen business endpoints. Metric values carry no PII — only bounded
+one of the sixteen business endpoints. Metric values carry no PII, only bounded
 label sets (routes, verdicts, roles, model ids, error codes).
 """
 

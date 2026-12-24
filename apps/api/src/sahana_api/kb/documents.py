@@ -61,7 +61,10 @@ def _parse_front_matter(text: str) -> tuple[dict[str, str], str]:
 
 
 def _split_sections(body: str, default_heading: str) -> list[Section]:
-    """Split ``body`` into sections on H2 headings, preserving order."""
+    """Split ``body`` into sections on H2 headings, preserving order.
+
+    The H1 repeats the title, so it is left out of the text shown to readers.
+    """
     sections: list[Section] = []
     heading = default_heading
     buffer: list[str] = []
@@ -76,7 +79,7 @@ def _split_sections(body: str, default_heading: str) -> list[Section]:
             flush()
             heading = line[3:].strip()
             buffer = []
-        else:
+        elif not line.startswith("# "):
             buffer.append(line)
     flush()
     return sections

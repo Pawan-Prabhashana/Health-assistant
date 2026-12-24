@@ -6,7 +6,7 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 
 from sahana_api.config import ModelPrice, Settings
-from sahana_api.llm.base import ProviderNotConfiguredError
+from sahana_api.llm.base import ProviderNotConfiguredError, Role
 from sahana_api.llm.fake import FakeChatModel
 from sahana_api.llm.health import make_llm_check
 from sahana_api.llm.provider import ProviderClient
@@ -14,21 +14,22 @@ from sahana_api.llm.registry import ModelRegistry, build_model_registry
 from sahana_api.llm.usage import estimate_cost
 from sahana_api.main import create_app
 
-_ROLES = ("guardrail", "router", "synth")
+_ROLES: tuple[Role, ...] = ("guardrail", "router", "synth")
 
 
 def test_default_model_ids_and_base_urls() -> None:
     settings = Settings()
     assert settings.guardrail_model == "openai/gpt-oss-20b"
     assert settings.router_model == "openai/gpt-oss-120b"
-    assert settings.synth_model == "google/gemini-2.5-flash"
+    assert settings.synth_model == "google/gemini-3.5-flash-lite"
     assert settings.groq_base_url == "https://api.groq.com/openai/v1"
     assert settings.openrouter_base_url == "https://openrouter.ai/api/v1"
     assert settings.rag_top_k == 4
     assert settings.crag_grader_role == "guardrail"
     assert settings.rag_score_gate_openai == 0.2
-    assert settings.rag_score_gate_local == 0.3
-    assert settings.tavily_mode == "live"
+    assert settings.rag_score_gate_local == 0.25
+    assert settings.router_fallback_route == "rag"
+    assert settings.cag_cacheable_routes == ["rag"]
 
 
 def test_fake_registry_serves_every_role() -> None:

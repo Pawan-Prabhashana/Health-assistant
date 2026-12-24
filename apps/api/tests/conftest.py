@@ -3,7 +3,7 @@
 Two families of fixtures live here:
 
 * Dependency-free fixtures (``settings``/``app``/``client``) that exercise the
-  app through an in-process ASGI transport with no database — used by the health
+  app through an in-process ASGI transport with no database, used by the health
   and unit tests.
 * Postgres-backed fixtures (marked ``pg``) that spin a real ``pgvector`` Postgres
   via testcontainers, run ``alembic upgrade head`` once per session, and hand out
@@ -48,7 +48,7 @@ if TYPE_CHECKING:
     from testcontainers.core.container import DockerContainer
 
 API_ROOT = Path(__file__).resolve().parents[1]
-KB_ROOT = API_ROOT.parents[1] / "data" / "kb"
+KB_ROOT = API_ROOT / "data" / "kb"
 
 
 # ---------------------------------------------------------------------------
@@ -66,6 +66,8 @@ def settings() -> Settings:
         database_migration_url=None,
         llm_mode="fake",
         tavily_mode="fake",
+        auth_code_delivery="demo",
+        auth_cookie_secure=False,
         rate_limit_enabled=False,
     )
 
@@ -187,6 +189,9 @@ async def pg_client(migrated_url: str, db_session: AsyncSession) -> AsyncIterato
             database_migration_url=migrated_url,
             llm_mode="fake",
             tavily_mode="fake",
+            auth_code_delivery="demo",
+            auth_cookie_secure=False,
+            rate_limit_enabled=False,
         )
     )
 
@@ -227,7 +232,7 @@ def qdrant_url() -> Iterator[str]:
     except ImportError:  # pragma: no cover - import guard
         pytest.skip("testcontainers is not installed")
 
-    container: DockerContainer = DockerContainer("qdrant/qdrant:v1.12.4").with_exposed_ports(6333)
+    container: DockerContainer = DockerContainer("qdrant/qdrant:v1.21.0").with_exposed_ports(6333)
     try:
         container.start()
     except Exception as exc:  # Docker unavailable or image cannot start.
@@ -325,7 +330,7 @@ def build_chat_client(
 ) -> ChatClientFactory:
     """Return a factory building a chat-ready app bound to the test session.
 
-    Usage: ``async with build_chat_client(models, cag=..., retriever=...) as client:``
+    The client starts as a guest. Use ``tests.support.sign_in`` for a patient.
     """
 
     @asynccontextmanager
@@ -336,8 +341,11 @@ def build_chat_client(
         retriever: Retriever | None = None,
         rate_limit: str | None = None,
         max_sessions_per_patient: int = 100,
+        guest: bool = True,
     ) -> AsyncIterator[AsyncClient]:
         settings = Settings(
+            auth_code_delivery="demo",
+            auth_cookie_secure=False,
             llm_mode="fake",
             tavily_mode="fake",
             kb_embedder="local",
@@ -366,6 +374,8 @@ def build_chat_client(
         async with AsyncClient(
             transport=ASGITransport(app=app), base_url="http://testserver"
         ) as client:
+            if guest:
+                assert (await client.post("/auth/guest")).status_code == 204
             yield client
 
     return factory

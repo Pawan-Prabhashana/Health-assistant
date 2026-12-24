@@ -32,11 +32,34 @@ of screening and follow-up.
 ## Orthopedics
 
 The Orthopedics department treats bone and joint conditions, sports injuries, and
-fractures. It provides a fracture clinic on Tuesday and Thursday mornings and a
-physiotherapy service by appointment.
+fractures. It provides a fracture clinic on Tuesday and Thursday mornings, 08:30 to
+12:00, and a physiotherapy service by appointment.
 
-## Laboratory and Imaging
+## Maternity
+
+The Maternity department provides antenatal clinics, delivery care, and postnatal
+follow-up. Antenatal clinics run Monday to Saturday, 08:00 to 14:00. The delivery
+suite is staffed 24 hours a day.
+
+## Paediatrics
+
+The Paediatrics department cares for children up to 14 years of age. Clinics run
+Monday to Saturday, 09:00 to 16:00. A parent or guardian may stay overnight with an
+admitted child.
+
+## Laboratory
 
 The laboratory accepts samples from 07:00 to 19:00; most routine results are
-available within 24 hours. Imaging services include X-ray, ultrasound, and CT.
+available within 24 hours. Collect printed results from the laboratory counter with
+your patient identification number and an identity document.
+
+## Imaging
+
+Imaging services include X-ray, ultrasound, and CT.
 Ultrasound and CT require an appointment, which the referring clinic will arrange.
+
+## Pharmacy
+
+The hospital pharmacy on the ground floor is open 24 hours a day. Bring your
+prescription and patient identification number. Pharmacists can answer questions
+about medicines you have been prescribed.

@@ -1,98 +1,82 @@
-"""Endpoint tests for the session API."""
+"""Conversation threads."""
 
 from __future__ import annotations
-
-import uuid
 
 import pytest
 from httpx import AsyncClient
 
+from tests.conftest import ChatClientFactory
+from tests.support import ask, fake_models, new_phone, new_thread, sign_in
+
 pytestmark = pytest.mark.pg
 
-SESSION_KEYS = {"id", "patient_id", "title", "created_at", "updated_at"}
+
+async def test_a_thread_is_named_after_its_first_message(
+    build_chat_client: ChatClientFactory,
+) -> None:
+    question = "What documents do I need to bring when I register as a new patient next week?"
+    async with build_chat_client(fake_models()) as client:
+        thread = await new_thread(client)
+        await ask(client, thread, question)
+        await ask(client, thread, "And parking?")
+        title = (await client.get(f"/sessions/{thread}")).json()["title"]
+    assert title.endswith("…")
+    assert question.startswith(title[:-1])
+    assert len(title) <= 61
 
 
-async def test_create_session_without_phone_is_anonymous(pg_client: AsyncClient) -> None:
-    response = await pg_client.post("/sessions", json={})
-
-    assert response.status_code == 201
-    body = response.json()
-    assert body["patient_id"] is None
-    assert body["title"] == "New conversation"
-
-
-async def test_create_session_associates_known_patient(pg_client: AsyncClient) -> None:
-    phone = "+94771111111"
-    patient = (await pg_client.post("/patients", json={"phone": phone, "full_name": "Ivy"})).json()
-
-    session = await pg_client.post("/sessions", json={"phone": phone, "title": "Hello"})
-    assert session.status_code == 201
-    assert session.json()["patient_id"] == patient["id"]
+async def test_words_said_in_an_emergency_do_not_become_the_title(
+    build_chat_client: ChatClientFactory,
+) -> None:
+    async with build_chat_client(fake_models()) as client:
+        thread = await new_thread(client)
+        await ask(client, thread, "I want to die")
+        assert (await client.get(f"/sessions/{thread}")).json()["title"] == "New conversation"
+        await ask(client, thread, "What are the visiting hours?")
+        title = (await client.get(f"/sessions/{thread}")).json()["title"]
+    assert title == "What are the visiting hours?"
 
 
-async def test_create_session_with_unknown_phone_is_unassociated(pg_client: AsyncClient) -> None:
-    session = await pg_client.post("/sessions", json={"phone": "+94772222222"})
-    assert session.status_code == 201
-    assert session.json()["patient_id"] is None
+async def test_threads_are_listed_most_recently_used_first(
+    build_chat_client: ChatClientFactory,
+) -> None:
+    async with build_chat_client(fake_models()) as client:
+        older, newer = await new_thread(client), await new_thread(client)
+        await ask(client, older, "Hello again")
+        listed = [item["id"] for item in (await client.get("/sessions")).json()]
+    assert listed == [older, newer]
 
 
-async def test_list_sessions_requires_a_filter(pg_client: AsyncClient) -> None:
-    response = await pg_client.get("/sessions")
-    assert response.status_code == 422
+async def test_list_bounds(pg_client: AsyncClient) -> None:
+    await sign_in(pg_client, new_phone())
+    for _ in range(3):
+        await new_thread(pg_client)
+    assert len((await pg_client.get("/sessions", params={"limit": 2})).json()) == 2
+    assert (await pg_client.get("/sessions", params={"limit": 101})).status_code == 422
 
 
-async def test_list_sessions_by_phone_newest_first_and_no_pii(pg_client: AsyncClient) -> None:
-    phone = "+94773333333"
-    await pg_client.post("/patients", json={"phone": phone, "full_name": "Secret Name"})
-    await pg_client.post("/sessions", json={"phone": phone, "title": "First"})
-    await pg_client.post("/sessions", json={"phone": phone, "title": "Second"})
-
-    response = await pg_client.get("/sessions", params={"phone": phone})
-    assert response.status_code == 200
-    items = response.json()
-    assert [item["title"] for item in items] == ["Second", "First"]
-
-    # List responses must never carry patient PII.
-    for item in items:
-        assert set(item) == SESSION_KEYS
-    assert "Secret Name" not in response.text
-    assert phone not in response.text
+async def test_messages_are_embedded_only_on_request(
+    build_chat_client: ChatClientFactory,
+) -> None:
+    async with build_chat_client(fake_models()) as client:
+        thread = await new_thread(client)
+        await ask(client, thread, "Hello")
+        plain = (await client.get(f"/sessions/{thread}")).json()
+        full = (await client.get(f"/sessions/{thread}", params={"include": "messages"})).json()
+    assert plain["messages"] is None
+    assert [item["role"] for item in full["messages"]] == ["user", "assistant"]
 
 
-async def test_list_sessions_unknown_phone_is_empty(pg_client: AsyncClient) -> None:
-    response = await pg_client.get("/sessions", params={"phone": "+94774444444"})
-    assert response.status_code == 200
-    assert response.json() == []
+async def test_delete(pg_client: AsyncClient) -> None:
+    await sign_in(pg_client, new_phone())
+    thread = await new_thread(pg_client)
+    assert (await pg_client.delete(f"/sessions/{thread}")).status_code == 204
+    assert (await pg_client.get(f"/sessions/{thread}")).status_code == 404
 
 
-async def test_list_sessions_respects_limit_bounds(pg_client: AsyncClient) -> None:
-    response = await pg_client.get("/sessions", params={"phone": "+94775555555", "limit": 0})
-    assert response.status_code == 422
-
-
-async def test_get_session_include_messages(pg_client: AsyncClient) -> None:
-    created = (await pg_client.post("/sessions", json={"title": "Thread"})).json()
-
-    plain = await pg_client.get(f"/sessions/{created['id']}")
-    assert plain.status_code == 200
-    assert plain.json()["messages"] is None
-
-    with_messages = await pg_client.get(
-        f"/sessions/{created['id']}", params={"include": "messages"}
-    )
-    assert with_messages.status_code == 200
-    assert with_messages.json()["messages"] == []
-
-
-async def test_get_session_not_found(pg_client: AsyncClient) -> None:
-    response = await pg_client.get(f"/sessions/{uuid.uuid4()}")
-    assert response.status_code == 404
-    assert response.json()["error"]["code"] == "not_found"
-
-
-async def test_delete_session_returns_204_then_404(pg_client: AsyncClient) -> None:
-    created = (await pg_client.post("/sessions", json={"title": "Thread"})).json()
-
-    assert (await pg_client.delete(f"/sessions/{created['id']}")).status_code == 204
-    assert (await pg_client.get(f"/sessions/{created['id']}")).status_code == 404
-    assert (await pg_client.delete(f"/sessions/{created['id']}")).status_code == 404
+async def test_thread_cap(build_chat_client: ChatClientFactory) -> None:
+    async with build_chat_client(fake_models(), max_sessions_per_patient=1) as client:
+        await new_thread(client)
+        second = await client.post("/sessions", json={})
+    assert second.status_code == 409
+    assert second.json()["error"]["code"] == "session_limit_reached"

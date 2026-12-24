@@ -1,29 +1,31 @@
 [project]
 name = "sahana-api"
-version = "0.1.0"
-description = "Sahana hospital health assistant API (FastAPI backend)."
+version = "1.0.0"
+description = "Sahana hospital patient assistant API."
 readme = "README.md"
 requires-python = ">=3.13,<3.14"
 license = { text = "MIT" }
 authors = [{ name = "Pawan Prabhashana" }]
 dependencies = [
-    "fastapi>=0.116.1,<0.117",
-    "uvicorn[standard]>=0.35.0,<0.36",
+    "fastapi>=0.116.1,<1",
+    "uvicorn[standard]>=0.35.0,<1",
     "pydantic>=2.11.7,<3",
     "pydantic-settings>=2.10.1,<3",
     "structlog>=25.4.0,<26",
     "sqlalchemy[asyncio]>=2.0.36,<2.1",
-    "asyncpg>=0.30.0,<0.31",
+    "asyncpg>=0.30.0,<1",
     "alembic>=1.16.0,<2",
     "phonenumbers>=8.13.0,<10",
     "qdrant-client>=1.12.0,<2",
-    "fastembed>=0.4.0,<0.8",
+    "fastembed>=0.4.0,<1",
     "openai>=1.50.0,<2",
-    "tiktoken>=0.8.0,<0.12",
-    "langgraph>=0.2.0,<1",
+    "tiktoken>=0.8.0,<1",
+    "langgraph>=1.0,<2",
     "httpx>=0.28.1,<0.29",
     "prometheus-client>=0.21.0,<1",
     "limits>=3.13.0,<6",
+    "pyjwt>=2.10.0,<3",
+    "tzdata>=2025.1",
 ]
 
 [project.optional-dependencies]
@@ -73,6 +75,7 @@ known-first-party = ["sahana_api"]
 [tool.mypy]
 python_version = "3.13"
 strict = true
+files = ["src", "tests"]
 warn_unused_configs = true
 warn_redundant_casts = true
 warn_unused_ignores = true
@@ -91,9 +94,6 @@ markers = [
     "llm_live: opt-in contract tests making one real provider call; skipped unless the key is present.",
 ]
 filterwarnings = [
-    # The pinned Qdrant test image is older than the client; production Qdrant
-    # Cloud is version-matched, so this advisory check-warning is test-only noise.
-    "ignore:Qdrant client version.*incompatible with server version:UserWarning",
     "ignore:Failed to obtain server version.*:UserWarning",
     # Emitted at import time from langgraph internals (checkpoint serde); not
     # something this codebase can act on until langgraph changes its default.

@@ -31,7 +31,7 @@ async def test_ingest_and_retrieve_skin_inspection(
         chunker=token_chunker,
         root=kb_root,
     )
-    assert summary.documents == 4
+    assert summary.documents == len(list(kb_root.rglob("*.md")))
     assert summary.chunks > 0
     assert summary.dimension == 384
 

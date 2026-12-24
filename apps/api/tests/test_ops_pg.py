@@ -1,6 +1,4 @@
-"""Operational-layer tests needing Postgres (Phase 9): auto-summarization closes
-the mid-conversation memory gap, the per-patient session cap, and the rate-limit
-429 end to end through the chat endpoint."""
+"""Rolling summaries and the chat rate limit, against Postgres."""
 
 from __future__ import annotations
 
@@ -11,49 +9,23 @@ from typing import Any
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from sahana_api.auth.principal import Principal
 from sahana_api.llm.fake import FakeChatModel
-from sahana_api.llm.registry import ModelRegistry
 from sahana_api.memory.recall import recall
 from sahana_api.memory.summarize import maybe_refresh_summary
 from sahana_api.models.enums import MessageRole
 from sahana_api.repositories.messages import MessageRepository
 from sahana_api.repositories.sessions import SessionRepository
 from tests.conftest import ChatClientFactory
+from tests.support import fake_models, new_thread
 
 pytestmark = pytest.mark.pg
-
-_IN_SCOPE = {"in_scope": True, "category": "logistics", "reason": "hospital"}
-
-
-def _models(*, route: str = "direct", synth_text: str = "Answer.") -> ModelRegistry:
-    return ModelRegistry(
-        {
-            "guardrail": FakeChatModel(
-                role="guardrail",
-                structured_by_schema={"GuardrailVerdict": _IN_SCOPE},
-            ),
-            "router": FakeChatModel(
-                role="router",
-                structured_payload={
-                    "route": route,
-                    "confidence": 0.9,
-                    "reason": "r",
-                    "needs_patient_identity": False,
-                },
-            ),
-            "synth": FakeChatModel(role="synth", text=synth_text),
-        }
-    )
-
-
-def _phone() -> str:
-    return f"+9477{uuid.uuid4().int % 10_000_000:07d}"
 
 
 async def test_auto_summary_refreshes_past_threshold_and_closes_gap(
     db_session: AsyncSession, session_provider: Callable[[], Any]
 ) -> None:
-    thread = await SessionRepository(db_session).create(None, "Chat")
+    thread = await SessionRepository(db_session).create(Principal(guest_id=uuid.uuid4()))
     await db_session.flush()
     repo = MessageRepository(db_session)
     # Six messages (three turns); the first carries a fact that will fall outside
@@ -96,31 +68,32 @@ async def test_auto_summary_refreshes_past_threshold_and_closes_gap(
     assert all("my name is Alex" not in turn.content for turn in memory.turns)
 
 
-async def test_session_cap_rejects_over_limit(
-    build_chat_client: ChatClientFactory,
-) -> None:
-    phone = _phone()
-    async with build_chat_client(_models(), max_sessions_per_patient=1) as client:
-        created = await client.post("/patients", json={"phone": phone})
-        assert created.status_code == 201
-        first = await client.post("/sessions", json={"phone": phone})
-        assert first.status_code == 201
-        second = await client.post("/sessions", json={"phone": phone})
-        assert second.status_code == 409
-        assert second.json()["error"]["code"] == "session_limit_reached"
+async def test_summary_reads_only_what_is_new(db_session: AsyncSession) -> None:
+    thread = await SessionRepository(db_session).create(Principal(guest_id=uuid.uuid4()))
+    repo = MessageRepository(db_session)
+    model = FakeChatModel(role="guardrail", text="Summary.")
+    for index in range(4):
+        await repo.add(thread.id, MessageRole.USER, f"old {index}")
+    await maybe_refresh_summary(db_session, model, thread.id, threshold=2, keep_recent=2)
+    for index in range(2):
+        await repo.add(thread.id, MessageRole.USER, f"new {index}")
+    await maybe_refresh_summary(db_session, model, thread.id, threshold=2, keep_recent=2)
+
+    second = model.complete_calls[1][-1].content
+    assert "Existing summary:\nSummary." in second
+    assert "old 2" in second
+    assert "old 3" in second
+    assert "old 0" not in second
+    assert "new 0" not in second
 
 
 async def test_chat_rate_limit_returns_429_with_retry_after(
-    build_chat_client: ChatClientFactory, db_session: AsyncSession
+    build_chat_client: ChatClientFactory,
 ) -> None:
-    thread = await SessionRepository(db_session).create(None, "Chat")
-    await db_session.flush()
-    async with build_chat_client(_models(synth_text="Hi."), rate_limit="1/minute") as client:
-        first = await client.post("/chat", json={"session_id": str(thread.id), "message": "Hello."})
-        assert first.status_code == 200
-        second = await client.post(
-            "/chat", json={"session_id": str(thread.id), "message": "Hello again."}
-        )
-        assert second.status_code == 429
-        assert second.json()["error"]["code"] == "rate_limited"
-        assert int(second.headers["Retry-After"]) >= 1
+    async with build_chat_client(fake_models(), rate_limit="1/minute") as client:
+        body = {"session_id": await new_thread(client), "message": "Hello."}
+        assert (await client.post("/chat", json=body)).status_code == 200
+        second = await client.post("/chat", json=body)
+    assert second.status_code == 429
+    assert second.json()["error"]["code"] == "rate_limited"
+    assert int(second.headers["Retry-After"]) >= 1

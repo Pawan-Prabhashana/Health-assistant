@@ -6,6 +6,7 @@ from sahana_api.graph.schemas import Route
 from sahana_api.graph.tools import SynthStreamEnd, ToolResult
 from sahana_api.llm.base import Message, StreamCompleted, TextDelta
 from sahana_api.llm.fake import FakeChatModel
+from sahana_api.tools.prompts import NOT_FOUND_MESSAGE
 from sahana_api.tools.synth import CompletingSynthesizer
 
 
@@ -29,7 +30,7 @@ async def test_stream_text_helper_drops_usage() -> None:
 
 async def test_synth_stream_grounded_yields_deltas_and_final() -> None:
     model = FakeChatModel(role="synth", stream_tokens=["Ground", "ed."])
-    synth = CompletingSynthesizer(model)
+    synth = CompletingSynthesizer(model, "Test Hospital")
     result = ToolResult(
         route=Route.RAG,
         payload="context",
@@ -53,10 +54,12 @@ async def test_synth_stream_grounded_yields_deltas_and_final() -> None:
 
 
 async def test_synth_stream_passthrough_is_single_final() -> None:
-    synth = CompletingSynthesizer(FakeChatModel(role="synth"))
-    result = ToolResult(route=Route.RAG, payload="", metadata={"status": "not_found"})
+    synth = CompletingSynthesizer(FakeChatModel(role="synth"), "Test Hospital")
+    result = ToolResult(
+        route=Route.RAG, payload=NOT_FOUND_MESSAGE, metadata={"status": "not_found"}
+    )
 
     items = [item async for item in synth.stream("q", result)]
     assert len(items) == 1
     assert isinstance(items[0], SynthStreamEnd)
-    assert "could not find" in items[0].result.answer.lower()
+    assert items[0].result.answer == NOT_FOUND_MESSAGE

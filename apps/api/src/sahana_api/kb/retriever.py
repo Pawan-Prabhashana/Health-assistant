@@ -1,9 +1,8 @@
 """Knowledge retriever over the KB corpus.
 
 ``KnowledgeRetriever.search`` embeds a query with the KB embedder and runs a
-similarity search against ``sahana_kb``, returning scored chunks with their
-payload. It performs no grading — scores are returned so CRAG grading (Phase 5)
-can threshold them later.
+similarity search, returning scored chunks. Grading for relevance happens in the
+RAG tool.
 """
 
 from __future__ import annotations

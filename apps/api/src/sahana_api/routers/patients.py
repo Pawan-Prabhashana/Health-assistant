@@ -1,80 +1,70 @@
-"""Patient endpoints: phone-based identity and PDPA erasure."""
+"""Patient endpoints. Each acts on the signed-in patient and takes no identifier."""
 
 from __future__ import annotations
 
-import uuid
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from sahana_api.auth.principal import CurrentPatientId
+from sahana_api.auth.tokens import SESSION_COOKIE
 from sahana_api.db.session import get_session
-from sahana_api.errors import NotFoundError
-from sahana_api.phone import NormalizedPhone
+from sahana_api.errors import UnauthenticatedError
+from sahana_api.models.patient import Patient
+from sahana_api.repositories.appointments import AppointmentRepository
 from sahana_api.repositories.patients import PatientRepository
 from sahana_api.schemas.common import ErrorEnvelope
-from sahana_api.schemas.patients import PatientCreate, PatientResponse
+from sahana_api.schemas.patients import AppointmentResponse, PatientResponse, PatientUpdate
 
-router = APIRouter(prefix="/patients", tags=["patients"])
+_SIGN_IN: dict[int | str, dict[str, Any]] = {status.HTTP_401_UNAUTHORIZED: {"model": ErrorEnvelope}}
+
+router = APIRouter(prefix="/patients/me", tags=["patients"], responses=_SIGN_IN)
 
 SessionDep = Annotated[AsyncSession, Depends(get_session)]
 
-_NOT_FOUND: dict[int | str, dict[str, Any]] = {status.HTTP_404_NOT_FOUND: {"model": ErrorEnvelope}}
 
-
-@router.post(
-    "",
-    response_model=PatientResponse,
-    status_code=status.HTTP_201_CREATED,
-    summary="Create or update a patient by phone",
-)
-async def upsert_patient(
-    payload: PatientCreate, session: SessionDep, response: Response
-) -> PatientResponse:
-    """Upsert by phone: ``201`` when created, ``200`` when an existing row is updated."""
-    repository = PatientRepository(session)
-    patient, created = await repository.upsert_by_phone(payload.phone, payload.full_name)
-    response.status_code = status.HTTP_201_CREATED if created else status.HTTP_200_OK
-    return PatientResponse.model_validate(patient)
-
-
-@router.get(
-    "/{patient_id}",
-    response_model=PatientResponse,
-    responses=_NOT_FOUND,
-    summary="Fetch a patient by id",
-)
-async def get_patient(patient_id: uuid.UUID, session: SessionDep) -> PatientResponse:
-    """Return a patient by UUID, or ``404`` if absent."""
+async def _current_patient(patient_id: CurrentPatientId, session: SessionDep) -> Patient:
+    """Load the caller. A token that outlives an erased record no longer signs in."""
     patient = await PatientRepository(session).get_by_id(patient_id)
     if patient is None:
-        raise NotFoundError("patient")
+        raise UnauthenticatedError
+    return patient
+
+
+PatientDep = Annotated[Patient, Depends(_current_patient)]
+
+
+@router.get("", response_model=PatientResponse, summary="Read your own record")
+async def get_me(patient: PatientDep) -> PatientResponse:
+    return PatientResponse.model_validate(patient)
+
+
+@router.patch("", response_model=PatientResponse, summary="Update your display name")
+async def update_me(
+    payload: PatientUpdate, patient: PatientDep, session: SessionDep
+) -> PatientResponse:
+    patient.full_name = payload.full_name
+    await session.flush()
     return PatientResponse.model_validate(patient)
 
 
 @router.get(
-    "/by-phone/{phone}",
-    response_model=PatientResponse,
-    responses=_NOT_FOUND,
-    summary="Resolve a patient by phone",
+    "/appointments", response_model=list[AppointmentResponse], summary="List your appointments"
 )
-async def get_patient_by_phone(phone: NormalizedPhone, session: SessionDep) -> PatientResponse:
-    """Resolve identity by phone (E.164-normalized), or ``404`` if absent."""
-    patient = await PatientRepository(session).get_by_phone(phone)
-    if patient is None:
-        raise NotFoundError("patient")
-    return PatientResponse.model_validate(patient)
+async def get_my_appointments(
+    patient: PatientDep, session: SessionDep
+) -> list[AppointmentResponse]:
+    appointments = await AppointmentRepository(session).list_for_patient(patient.id)
+    return [AppointmentResponse.model_validate(item) for item in appointments]
 
 
 @router.delete(
-    "/{patient_id}",
-    status_code=status.HTTP_204_NO_CONTENT,
-    responses=_NOT_FOUND,
-    summary="Erase a patient (PDPA right to erasure)",
+    "", status_code=status.HTTP_204_NO_CONTENT, summary="Erase your record (PDPA erasure)"
 )
-async def delete_patient(patient_id: uuid.UUID, session: SessionDep) -> Response:
-    """Hard-delete a patient and cascade appointments, sessions, and messages."""
-    deleted = await PatientRepository(session).delete_by_id(patient_id)
-    if not deleted:
-        raise NotFoundError("patient")
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
+async def erase_me(patient: PatientDep, session: SessionDep) -> Response:
+    """Hard-delete the patient with every appointment, thread, and message."""
+    await PatientRepository(session).delete_by_id(patient.id)
+    response = Response(status_code=status.HTTP_204_NO_CONTENT)
+    response.delete_cookie(SESSION_COOKIE, path="/", httponly=True, samesite="strict")
+    return response

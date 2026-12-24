@@ -1,4 +1,4 @@
-"""Assemble the real tool registry and pipeline deps (the Phase 5 registration swap)."""
+"""Assemble the tool registry and pipeline dependencies."""
 
 from __future__ import annotations
 
@@ -9,13 +9,14 @@ from sahana_api.graph.schemas import Route
 from sahana_api.graph.tools import ToolPath, ToolRegistry
 from sahana_api.llm.base import ChatModel, ProviderNotConfiguredError, Role
 from sahana_api.llm.registry import ModelRegistry
-from sahana_api.tools.crm import CrmTool, SessionProvider
+from sahana_api.memory.recall import SessionProvider
+from sahana_api.tools.crm import CrmTool
 from sahana_api.tools.direct import DirectTool
 from sahana_api.tools.grader import RelevanceGrader
 from sahana_api.tools.rag import RagTool, Retriever
 from sahana_api.tools.synth import CompletingSynthesizer
 from sahana_api.tools.tavily import TavilyClient
-from sahana_api.tools.web import WebSearchTool
+from sahana_api.tools.web import HandbookOnlyTool, WebSearchTool
 
 
 def _optional_model(models: ModelRegistry, role: Role) -> ChatModel | None:
@@ -32,10 +33,10 @@ def build_tool_registry(
     models: ModelRegistry,
     session_provider: SessionProvider | None,
     retriever: Retriever | None,
-    tavily: TavilyClient,
+    tavily: TavilyClient | None,
 ) -> ToolRegistry:
     """Return a registry of the four real tool paths, keyed by route."""
-    web = WebSearchTool(tavily, settings.tavily_max_results)
+    web = WebSearchTool(tavily, settings.tavily_max_results, settings.hospital_name)
     rag = RagTool(
         retriever=retriever,
         grader=RelevanceGrader(_optional_model(models, settings.crag_grader_role)),
@@ -43,10 +44,10 @@ def build_tool_registry(
         settings=settings,
     )
     handlers: dict[Route, ToolPath] = {
-        Route.CRM: CrmTool(session_provider),
+        Route.CRM: CrmTool(session_provider, settings.timezone),
         Route.RAG: rag,
         Route.DIRECT: DirectTool(),
-        Route.WEB_SEARCH: web,
+        Route.WEB_SEARCH: web if tavily is not None else HandbookOnlyTool(rag),
     }
     return ToolRegistry(handlers)
 
@@ -58,9 +59,9 @@ def build_real_deps(
     *,
     session_provider: SessionProvider | None,
     retriever: Retriever | None,
-    tavily: TavilyClient,
+    tavily: TavilyClient | None,
 ) -> PipelineDeps:
-    """Assemble deps with the real tools and the non-streaming synthesizer."""
+    """Assemble deps with the real tools and synthesizer."""
     return PipelineDeps(
         models=models,
         tools=build_tool_registry(
@@ -70,7 +71,7 @@ def build_real_deps(
             retriever=retriever,
             tavily=tavily,
         ),
-        synth=CompletingSynthesizer(_optional_model(models, "synth")),
+        synth=CompletingSynthesizer(_optional_model(models, "synth"), settings.hospital_name),
         cag=cag,
         settings=settings,
         session_provider=session_provider,

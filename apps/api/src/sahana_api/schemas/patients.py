@@ -1,9 +1,4 @@
-"""Patient request/response schemas.
-
-The single-record patient response includes the patient's own identity fields
-(``phone``, ``full_name``); these must never appear in list or aggregate
-responses (there are none for patients in this phase).
-"""
+"""Patient request and response schemas."""
 
 from __future__ import annotations
 
@@ -12,39 +7,25 @@ import uuid
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from sahana_api.models.enums import PatientStatus
-from sahana_api.phone import InvalidPhoneNumberError, normalize_phone
+from sahana_api.models.enums import AppointmentStatus, PatientStatus
 
 
-class PatientCreate(BaseModel):
-    """Body for ``POST /patients`` (upsert by phone)."""
+class PatientUpdate(BaseModel):
+    """Body for ``PATCH /patients/me``."""
 
-    phone: str = Field(description="Phone number in any format; normalized to E.164.")
-    full_name: str | None = Field(
-        default=None,
-        max_length=200,
-        description="Optional display name; updated on an existing patient.",
-    )
-
-    @field_validator("phone")
-    @classmethod
-    def _normalize_phone(cls, value: str) -> str:
-        try:
-            return normalize_phone(value)
-        except InvalidPhoneNumberError as exc:
-            raise ValueError(str(exc)) from exc
+    full_name: str = Field(min_length=1, max_length=200)
 
     @field_validator("full_name")
     @classmethod
-    def _strip_name(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
+    def _strip_name(cls, value: str) -> str:
         stripped = value.strip()
-        return stripped or None
+        if not stripped:
+            raise ValueError("name must not be blank")
+        return stripped
 
 
 class PatientResponse(BaseModel):
-    """Single-record patient response, including own-identity fields."""
+    """The signed-in patient's own record."""
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -54,3 +35,14 @@ class PatientResponse(BaseModel):
     full_name: str
     status: PatientStatus
     created_at: datetime.datetime
+
+
+class AppointmentResponse(BaseModel):
+    """One of the signed-in patient's appointments."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    department: str
+    status: AppointmentStatus
+    scheduled_for: datetime.datetime

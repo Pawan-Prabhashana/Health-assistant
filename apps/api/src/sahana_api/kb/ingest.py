@@ -2,19 +2,17 @@
 
 Run with ``python -m sahana_api.kb.ingest`` (or ``make ingest``). The pipeline
 loads Markdown documents, splits them into token-aware chunks, embeds them with
-the active KB embedder, and upserts them into ``sahana_kb`` with deterministic
-point IDs derived from ``doc_id`` and chunk index. Re-running does not duplicate
-points and updates changed chunks in place; documents that shrink have their
-stale trailing chunks pruned. ``--recreate`` drops and rebuilds the collection,
-which is required when the KB embedder (and therefore the vector dimension)
-changes.
+the active KB embedder, and upserts them with deterministic point IDs derived from
+``doc_id`` and chunk index. Re-running does not duplicate points, updates changed
+chunks in place, and prunes chunks and documents that no longer exist. When the
+embedder changes, the collection is rebuilt at the new dimension. Every run also
+empties the answer cache, because cached answers quote the old text.
 """
 
 from __future__ import annotations
 
 import argparse
 import asyncio
-import os
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
@@ -24,6 +22,7 @@ from qdrant_client.models import (
     FieldCondition,
     Filter,
     FilterSelector,
+    MatchAny,
     MatchValue,
     PointStruct,
     Range,
@@ -45,25 +44,19 @@ from sahana_api.kb.retriever import (
 )
 from sahana_api.logging import configure_logging, get_logger
 from sahana_api.vector.client import create_qdrant_client
-from sahana_api.vector.collections import ensure_collection
+from sahana_api.vector.collections import empty_collection, ensure_collection
 
 _logger = get_logger("sahana_api.kb.ingest")
-
-# Environment override for the corpus directory, consulted when no --path is given.
-_KB_PATH_ENV = "SAHANA_KB_PATH"
 
 # Fixed namespace for deterministic point IDs.
 _POINT_NAMESPACE = uuid.uuid5(uuid.NAMESPACE_DNS, "kb.sahana.local")
 
 
 def default_kb_root() -> Path | None:
-    """Best-effort location of the ``data/kb`` corpus by walking up from this file.
+    """Find the ``data/kb`` corpus by walking up from this file.
 
-    Indexing ``parents[n]`` is unsafe — in the slim container image this file sits
-    at ``/app/src/sahana_api/kb/ingest.py`` with fewer than five parents, so a
-    fixed index raised ``IndexError`` at import time. Walking the parents stops at
-    the filesystem root and returns ``None`` when no ``data/kb`` exists (the
-    container mounts it at ``/data/kb`` and passes ``--path`` instead).
+    The depth differs between a checkout and the container image, so the parents
+    are searched rather than indexed.
     """
     here = Path(__file__).resolve()
     for parent in (here, *here.parents):
@@ -74,21 +67,11 @@ def default_kb_root() -> Path | None:
 
 
 def resolve_kb_root(cli_path: Path | None) -> Path:
-    """Resolve the effective corpus root: ``--path``, then ``$SAHANA_KB_PATH``, then
-    the autodetected ``data/kb``. Raises ``SystemExit`` with a clear message when
-    none resolves, rather than crashing at import time."""
-    if cli_path is not None:
-        return cli_path
-    env_path = os.environ.get(_KB_PATH_ENV)
-    if env_path:
-        return Path(env_path)
-    detected = default_kb_root()
-    if detected is None:
-        raise SystemExit(
-            "knowledge-base directory not found: pass --path <dir> or set "
-            f"{_KB_PATH_ENV} (expected a directory of Markdown documents)."
-        )
-    return detected
+    """Return ``--path`` when given, else the detected ``data/kb`` directory."""
+    root = cli_path or default_kb_root()
+    if root is None:
+        raise SystemExit("knowledge-base directory not found: pass --path <dir>")
+    return root
 
 
 @dataclass(frozen=True)
@@ -124,6 +107,23 @@ def _chunk_document(document: KbDocument, chunker: TokenChunker) -> list[_Chunk]
     return chunks
 
 
+def _embedding_text(document: KbDocument, chunk: _Chunk) -> str:
+    """Embed a passage with its headings, which often hold the words people search by."""
+    return f"{document.title}. {chunk.section}.\n{chunk.text}"
+
+
+async def _prune_removed(client: AsyncQdrantClient, collection: str, kept: set[str]) -> None:
+    """Delete points of documents that are no longer in the corpus."""
+    await client.delete(
+        collection_name=collection,
+        points_selector=FilterSelector(
+            filter=Filter(
+                must_not=[FieldCondition(key=PAYLOAD_DOC_ID, match=MatchAny(any=sorted(kept)))]
+            )
+        ),
+    )
+
+
 async def _prune_trailing(
     client: AsyncQdrantClient, collection: str, doc_id: str, kept: int
 ) -> None:
@@ -156,11 +156,14 @@ async def ingest_knowledge_base(
     await ensure_collection(client, collection, dimension=embedder.dimension, recreate=recreate)
 
     documents = list(load_documents(root))
+    if not documents:
+        # An unreadable or empty directory would otherwise wipe the corpus quietly.
+        raise FileNotFoundError(f"no readable Markdown documents under {root}")
     total_chunks = 0
     for document in documents:
         chunks = _chunk_document(document, chunker)
         if chunks:
-            vectors = await embedder.embed([chunk.text for chunk in chunks])
+            vectors = await embedder.embed([_embedding_text(document, chunk) for chunk in chunks])
             points = [
                 PointStruct(
                     id=_point_id(document.doc_id, chunk.index),
@@ -180,6 +183,7 @@ async def ingest_knowledge_base(
             await client.upsert(collection_name=collection, points=points)
         await _prune_trailing(client, collection, document.doc_id, kept=len(chunks))
         total_chunks += len(chunks)
+    await _prune_removed(client, collection, kept={document.doc_id for document in documents})
 
     summary = IngestSummary(
         documents=len(documents),
@@ -198,13 +202,13 @@ async def ingest_knowledge_base(
     return summary
 
 
-async def _run(settings: Settings, *, root: Path, recreate: bool) -> IngestSummary:
-    """Wire dependencies from settings and run one ingestion pass."""
+async def run_ingest(settings: Settings, *, root: Path, recreate: bool = False) -> IngestSummary:
+    """Wire dependencies from settings, ingest the corpus, and empty the answer cache."""
     embedder = build_kb_embedder(settings)
     chunker = TokenChunker(chunk_tokens=settings.kb_chunk_tokens, overlap=settings.kb_chunk_overlap)
     client = create_qdrant_client(settings)
     try:
-        return await ingest_knowledge_base(
+        summary = await ingest_knowledge_base(
             client=client,
             collection=settings.qdrant_kb_collection,
             embedder=embedder,
@@ -212,6 +216,8 @@ async def _run(settings: Settings, *, root: Path, recreate: bool) -> IngestSumma
             root=root,
             recreate=recreate,
         )
+        await empty_collection(client, settings.qdrant_cag_collection)
+        return summary
     finally:
         await client.close()
 
@@ -222,21 +228,20 @@ def main() -> None:
     parser.add_argument(
         "--recreate",
         action="store_true",
-        help="Drop and recreate the collection (required when the embedder dimension changes).",
+        help="Drop and rebuild the collection.",
     )
-    default_help = f"default: autodetected data/kb, or ${_KB_PATH_ENV}"
     parser.add_argument(
         "--path",
         type=Path,
         default=None,
-        help=f"Directory of KB Markdown documents ({default_help}).",
+        help="Directory of Markdown documents (default: the data/kb directory).",
     )
     args = parser.parse_args()
 
     root = resolve_kb_root(args.path)
     settings = get_settings()
     configure_logging(settings)
-    asyncio.run(_run(settings, root=root, recreate=args.recreate))
+    asyncio.run(run_ingest(settings, root=root, recreate=args.recreate))
 
 
 if __name__ == "__main__":

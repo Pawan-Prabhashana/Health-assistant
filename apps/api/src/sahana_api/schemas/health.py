@@ -30,22 +30,28 @@ class ReadinessResponse(BaseModel):
     ready: bool = Field(description="True only when every check reports ok.")
     checks: list[Check] = Field(
         default_factory=list,
-        description="One entry per registered dependency check; empty in Phase 0.",
+        description="One entry per registered dependency check.",
     )
 
 
-class ConfigResponse(BaseModel):
-    """Non-secret runtime configuration exposed for diagnostics and the UI.
+class Features(BaseModel):
+    """Which capabilities this deployment has configured."""
 
-    This model intentionally contains no secrets, connection strings, or API
-    keys. Only values safe to display to any client belong here.
-    """
+    patient_records: bool
+    knowledge_base: bool
+    answer_cache: bool
+    web_search: bool
+
+
+class ConfigResponse(BaseModel):
+    """Runtime configuration that is safe to show to any visitor."""
 
     app_name: str
     app_env: str
     version: str
-    log_level: str
-    features: dict[str, bool] = Field(
-        default_factory=dict,
-        description="Feature-flag map describing which capabilities are enabled.",
+    hospital_name: str
+    hospital_timezone: str
+    assistant_mode: Literal["live", "demo", "fake"] = Field(
+        description="'demo' means replies come from the offline demo model."
     )
+    features: Features

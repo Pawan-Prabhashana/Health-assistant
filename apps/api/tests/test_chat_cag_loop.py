@@ -2,24 +2,19 @@
 
 from __future__ import annotations
 
-import uuid
 from typing import Any
 
 import pytest
 from qdrant_client import AsyncQdrantClient
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from sahana_api.cag.cache import CagCache
 from sahana_api.embeddings.local import LocalEmbedder
 from sahana_api.kb.retriever import ScoredChunk
-from sahana_api.llm.fake import FakeChatModel
-from sahana_api.llm.registry import ModelRegistry
-from sahana_api.repositories.sessions import SessionRepository
 from tests.conftest import ChatClientFactory
+from tests.support import ask, fake_models, new_thread
 
 pytestmark = [pytest.mark.pg, pytest.mark.qdrant]
 
-_IN_SCOPE = {"in_scope": True, "category": "clinical", "reason": "hospital"}
 _CHUNK = ScoredChunk(
     score=0.9,
     doc_id="skin",
@@ -36,30 +31,6 @@ class _FakeRetriever:
         return [_CHUNK][:top_k]
 
 
-def _models(*, route: str = "rag", synth_text: str = "Grounded answer.") -> ModelRegistry:
-    return ModelRegistry(
-        {
-            "guardrail": FakeChatModel(
-                role="guardrail",
-                structured_by_schema={
-                    "GuardrailVerdict": _IN_SCOPE,
-                    "RelevanceGrades": {"grades": [{"index": 0, "relevant": True}]},
-                },
-            ),
-            "router": FakeChatModel(
-                role="router",
-                structured_payload={
-                    "route": route,
-                    "confidence": 0.9,
-                    "reason": "r",
-                    "needs_patient_identity": route == "crm",
-                },
-            ),
-            "synth": FakeChatModel(role="synth", text=synth_text),
-        }
-    )
-
-
 def _cache(client: AsyncQdrantClient, collection: str, embedder: LocalEmbedder) -> CagCache:
     return CagCache(
         client,
@@ -67,14 +38,8 @@ def _cache(client: AsyncQdrantClient, collection: str, embedder: LocalEmbedder) 
         embedder,
         similarity_threshold=0.9,
         ttl_seconds=3600,
-        cacheable_routes=["rag", "concierge", "web_search"],
+        cacheable_routes=["rag"],
     )
-
-
-async def _new_session(db_session: AsyncSession) -> uuid.UUID:
-    thread = await SessionRepository(db_session).create(None, "Chat")
-    await db_session.flush()
-    return thread.id
 
 
 async def _point_payloads(client: AsyncQdrantClient, collection: str) -> list[dict[str, Any]]:
@@ -82,56 +47,55 @@ async def _point_payloads(client: AsyncQdrantClient, collection: str) -> list[di
     return [point.payload or {} for point in points]
 
 
-async def test_miss_then_store_then_hit(
+async def test_miss_then_store_then_hit_for_another_caller(
     build_chat_client: ChatClientFactory,
-    db_session: AsyncSession,
     qdrant_client: AsyncQdrantClient,
     collection_name: str,
     local_embedder: LocalEmbedder,
 ) -> None:
-    session_id = await _new_session(db_session)
     cag = _cache(qdrant_client, collection_name, local_embedder)
     question = "What is the procedure for a skin inspection?"
+    models = fake_models(route="rag", synth_text="Inspect the skin systematically.")
+    async with build_chat_client(models, cag=cag, retriever=_FakeRetriever()) as client:
+        first = await ask(client, await new_thread(client), question)
+        await client.post("/auth/guest")
+        second = await ask(client, await new_thread(client), question)
 
-    async with build_chat_client(
-        _models(route="rag", synth_text="Inspect the skin systematically."),
-        cag=cag,
-        retriever=_FakeRetriever(),
-    ) as client:
-        first = await client.post(
-            "/chat", json={"session_id": str(session_id), "message": question}
-        )
-        assert first.json()["verdict"] == "proceed"  # cache miss → tool path
+    assert first["verdict"] == "proceed"
+    assert second["verdict"] == "cache_hit"
+    assert second["answer"] == first["answer"]
+    assert second["citations"] == first["citations"] != []
 
-        second = await client.post(
-            "/chat", json={"session_id": str(session_id), "message": question}
-        )
-
-    body = second.json()
-    assert body["verdict"] == "cache_hit"  # served from cache
-    assert body["answer"] == "Inspect the skin systematically."
-
-    # The served hit incremented hit_count (non-blocking, post-gate).
     payloads = await _point_payloads(qdrant_client, collection_name)
-    assert len(payloads) == 1
-    assert payloads[0]["route"] == "rag"
-    assert payloads[0]["hit_count"] == 1
+    assert [(item["route"], item["hit_count"]) for item in payloads] == [("rag", 1)]
 
 
-async def test_crm_answer_is_never_stored(
+@pytest.mark.parametrize("route", ["crm", "direct", "web_search"])
+async def test_only_handbook_answers_are_cached(
     build_chat_client: ChatClientFactory,
-    db_session: AsyncSession,
+    qdrant_client: AsyncQdrantClient,
+    collection_name: str,
+    local_embedder: LocalEmbedder,
+    route: str,
+) -> None:
+    cag = _cache(qdrant_client, collection_name, local_embedder)
+    async with build_chat_client(fake_models(route=route), cag=cag) as client:
+        await ask(client, await new_thread(client), "Tell me about the cardiology clinic")
+    assert await _point_payloads(qdrant_client, collection_name) == []
+
+
+async def test_a_follow_up_is_not_cached(
+    build_chat_client: ChatClientFactory,
     qdrant_client: AsyncQdrantClient,
     collection_name: str,
     local_embedder: LocalEmbedder,
 ) -> None:
-    session_id = await _new_session(db_session)
+    """The answer to "how long does it take?" belongs to one conversation only."""
     cag = _cache(qdrant_client, collection_name, local_embedder)
-
-    async with build_chat_client(_models(route="crm"), cag=cag) as client:
-        await client.post(
-            "/chat", json={"session_id": str(session_id), "message": "Do I have an appointment?"}
-        )
-
-    payloads = await _point_payloads(qdrant_client, collection_name)
-    assert all(payload.get("route") != "crm" for payload in payloads)
+    models = fake_models(route="rag")
+    async with build_chat_client(models, cag=cag, retriever=_FakeRetriever()) as client:
+        thread = await new_thread(client)
+        await ask(client, thread, "What is the skin inspection procedure?")
+        await ask(client, thread, "How long does the result take?")
+    questions = [item["question"] for item in await _point_payloads(qdrant_client, collection_name)]
+    assert questions == ["What is the skin inspection procedure?"]

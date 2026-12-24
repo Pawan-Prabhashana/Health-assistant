@@ -1,115 +1,86 @@
-"""CRM tool: identity gate, own-data-only, deterministic rendering (real Postgres)."""
+"""The patient-record tool: own data only, exact wording, hospital-local times."""
 
 from __future__ import annotations
 
 import datetime
 import uuid
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from collections.abc import Callable
+from typing import Any
+from zoneinfo import ZoneInfo
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from sahana_api.graph.schemas import Route
-from sahana_api.graph.state import RequestContext
+from sahana_api.graph.context import RequestContext
 from sahana_api.graph.tools import ToolRequest
-from sahana_api.models.enums import PatientStatus
+from sahana_api.models.appointment import Appointment
 from sahana_api.repositories.appointments import AppointmentRepository
 from sahana_api.repositories.patients import PatientRepository
-from sahana_api.tools.crm import CrmTool
-from sahana_api.tools.prompts import IDENTIFY_REQUIRED
+from sahana_api.tools.crm import CrmTool, _cell, _describe
+from sahana_api.tools.prompts import RECORDS_UNAVAILABLE, SIGN_IN_REQUIRED
+from tests.support import new_phone
 
-pytestmark = pytest.mark.pg
-
-UTC = datetime.UTC
-
-
-def _phone() -> str:
-    suffix = uuid.uuid4().int % 10_000_000
-    return f"+9477{suffix:07d}"
+_COLOMBO = ZoneInfo("Asia/Colombo")
+_NOW = datetime.datetime(2026, 9, 1, 2, 0, tzinfo=datetime.UTC)  # 7:30 AM in Colombo
 
 
-def _provider(session: AsyncSession) -> CrmTool:
-    @asynccontextmanager
-    async def _session() -> AsyncIterator[AsyncSession]:
-        yield session
-
-    return CrmTool(_session)
-
-
-async def test_identified_patient_returns_own_structured_table(db_session: AsyncSession) -> None:
-    patients = PatientRepository(db_session)
-    appointments = AppointmentRepository(db_session)
-    patient, _ = await patients.upsert_by_phone(_phone(), "Ada Lovelace")
-    patient.status = PatientStatus.ADMITTED
-    when = datetime.datetime.now(UTC) + datetime.timedelta(days=5)
-    await appointments.add(patient.id, "Cardiology", when)
-    await db_session.flush()
-
-    result = await _provider(db_session).run(
-        ToolRequest("Do I have an appointment today?", RequestContext(patient_id=patient.id))
-    )
-
-    assert result.route is Route.CRM
-    assert result.metadata["status"] == "crm_ok"
-    assert result.structured is not None
-    assert result.structured.columns == ["Patient ID", "Name", "Status", "Next Appt"]
-    row = result.structured.rows[0]
-    assert row[0] == patient.mrn
-    assert row[1] == "Ada Lovelace"
-    assert row[2] == PatientStatus.ADMITTED.value
-    assert "Cardiology" in row[3]
-    assert when.strftime("%Y-%m-%d") in row[3]
-    for cell in row:
-        assert cell in result.payload
+@pytest.mark.parametrize(
+    ("utc", "expected"),
+    [
+        ("2026-09-01T04:00", "You have a Cardiology appointment today at 9:30 AM."),
+        # 19:00 UTC is already the next day in Colombo.
+        (
+            "2026-09-01T19:00",
+            "You have nothing else booked today. Your next appointment is "
+            "Cardiology tomorrow at 12:30 AM.",
+        ),
+        (
+            "2026-09-08T04:00",
+            "You have nothing else booked today. Your next appointment is "
+            "Cardiology on Tuesday 8 September at 9:30 AM.",
+        ),
+    ],
+)
+def test_the_answer_uses_hospital_time(utc: str, expected: str) -> None:
+    when = datetime.datetime.fromisoformat(utc).replace(tzinfo=datetime.UTC)
+    appointment = Appointment(department="Cardiology", scheduled_for=when)
+    assert _describe(appointment, _NOW, _COLOMBO) == expected
 
 
-async def test_unidentified_caller_gets_identify_first_and_no_data(
-    db_session: AsyncSession,
+def test_wording_without_an_appointment() -> None:
+    assert _describe(None, _NOW, _COLOMBO) == "You have no upcoming appointments on record."
+    assert _cell(None, _COLOMBO) == "None scheduled"
+
+
+async def test_no_database_is_reported_not_invented() -> None:
+    request = ToolRequest("My appointment?", RequestContext(patient_id=uuid.uuid4()))
+    result = await CrmTool(None, _COLOMBO).run(request)
+    assert (result.payload, result.structured) == (RECORDS_UNAVAILABLE, None)
+
+
+@pytest.mark.pg
+async def test_only_the_callers_own_record_is_read(
+    db_session: AsyncSession, session_provider: Callable[[], Any]
 ) -> None:
-    result = await _provider(db_session).run(
-        ToolRequest("Do I have an appointment today?", RequestContext())
-    )
-
-    assert result.metadata["status"] == "identify_required"
-    assert result.payload == IDENTIFY_REQUIRED
-    assert result.structured is None
-    assert result.citations == []
-
-
-async def test_cannot_return_another_patients_rows(db_session: AsyncSession) -> None:
     patients = PatientRepository(db_session)
-    appointments = AppointmentRepository(db_session)
-    owner, _ = await patients.upsert_by_phone(_phone(), "Owner Patient")
-    other, _ = await patients.upsert_by_phone(_phone(), "Other Patient")
-    await appointments.add(
-        other.id, "Secret Ward", datetime.datetime.now(UTC) + datetime.timedelta(days=1)
+    owner, _ = await patients.upsert_by_phone(new_phone(), "Owner Patient")
+    other, _ = await patients.upsert_by_phone(new_phone(), "Other Patient")
+    await AppointmentRepository(db_session).add(
+        other.id, "Secret Ward", datetime.datetime.now(datetime.UTC) + datetime.timedelta(days=1)
     )
-    await db_session.flush()
-
-    result = await _provider(db_session).run(
-        ToolRequest("Show my records", RequestContext(patient_id=owner.id))
+    result = await CrmTool(session_provider, _COLOMBO).run(
+        ToolRequest(f"Show the records of {other.mrn}", RequestContext(patient_id=owner.id))
     )
-
     assert result.structured is not None
-    serialized = " ".join(result.structured.rows[0]) + " " + result.payload
-    assert "Owner Patient" in serialized
-    assert "Other Patient" not in serialized
-    assert "Secret Ward" not in serialized
-    assert other.mrn not in serialized
+    assert result.structured.rows == [[owner.mrn, "Owner Patient", "Stable", "None scheduled"]]
 
 
-async def test_unknown_patient_id_is_identify_first(db_session: AsyncSession) -> None:
-    result = await _provider(db_session).run(
-        ToolRequest("My appointment?", RequestContext(patient_id=uuid.uuid4()))
+@pytest.mark.pg
+@pytest.mark.parametrize("patient_id", [None, uuid.uuid4()])
+async def test_an_unknown_caller_is_asked_to_sign_in(
+    session_provider: Callable[[], Any], patient_id: uuid.UUID | None
+) -> None:
+    result = await CrmTool(session_provider, _COLOMBO).run(
+        ToolRequest("My appointment?", RequestContext(patient_id=patient_id))
     )
-    assert result.metadata["status"] == "identify_required"
-    assert result.structured is None
-
-
-async def test_no_database_does_not_invent_records() -> None:
-    result = await CrmTool(None).run(
-        ToolRequest("My appointment?", RequestContext(patient_id=uuid.uuid4()))
-    )
-    assert result.structured is None
-    assert result.metadata["status"] == "unavailable"
+    assert (result.payload, result.structured) == (SIGN_IN_REQUIRED, None)

@@ -2,15 +2,16 @@
 
 The registry maps ``guardrail | router | synth`` to a configured ``ChatModel`` so
 callers ask for a role, not a vendor. The factory selects real provider clients
-or the deterministic fake from ``llm_mode``.
+the offline demo model, or the test fake from ``llm_mode``.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 
-from sahana_api.config import Settings
+from sahana_api.config import ReasoningEffort, Settings
 from sahana_api.llm.base import ChatModel, ProviderNotConfiguredError, Role
+from sahana_api.llm.demo import DemoChatModel
 from sahana_api.llm.fake import FakeChatModel
 from sahana_api.llm.provider import ProviderClient
 
@@ -51,6 +52,7 @@ class _RoleSpec:
     api_key: str | None
     base_url: str
     extra_headers: dict[str, str] | None
+    reasoning_effort: ReasoningEffort | None
 
 
 def _role_specs(settings: Settings) -> list[_RoleSpec]:
@@ -66,9 +68,15 @@ def _role_specs(settings: Settings) -> list[_RoleSpec]:
             settings.groq_api_key,
             settings.groq_base_url,
             None,
+            settings.classifier_reasoning_effort,
         ),
         _RoleSpec(
-            "router", settings.router_model, settings.groq_api_key, settings.groq_base_url, None
+            "router",
+            settings.router_model,
+            settings.groq_api_key,
+            settings.groq_base_url,
+            None,
+            settings.classifier_reasoning_effort,
         ),
         _RoleSpec(
             "synth",
@@ -76,13 +84,16 @@ def _role_specs(settings: Settings) -> list[_RoleSpec]:
             settings.openrouter_api_key,
             settings.openrouter_base_url,
             openrouter_headers,
+            None,
         ),
     ]
 
 
 def build_model_registry(settings: Settings) -> ModelRegistry:
-    """Build a :class:`ModelRegistry` from settings (fake or live per ``llm_mode``)."""
-    if settings.llm_mode == "fake":
+    """Build a :class:`ModelRegistry` for the resolved ``llm_mode``."""
+    if settings.resolved_llm_mode == "demo":
+        return ModelRegistry({role: DemoChatModel(role) for role in _ROLES})
+    if settings.resolved_llm_mode == "fake":
         return ModelRegistry(
             {role: FakeChatModel(role=role, model=f"fake-{role}") for role in _ROLES}
         )
@@ -101,5 +112,6 @@ def build_model_registry(settings: Settings) -> ModelRegistry:
             max_retries=settings.llm_max_retries,
             repair_attempts=settings.llm_structured_repair_attempts,
             extra_headers=spec.extra_headers,
+            reasoning_effort=spec.reasoning_effort,
         )
     return ModelRegistry(models)

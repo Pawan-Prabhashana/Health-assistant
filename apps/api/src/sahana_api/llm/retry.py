@@ -59,7 +59,8 @@ def retry_after_seconds(exc: BaseException) -> float | None:
 def _delay(attempt: int, policy: RetryPolicy, retry_after: float | None, rng: Rng) -> float:
     """Compute the sleep before the next attempt (0-based ``attempt``)."""
     if retry_after is not None:
-        return retry_after
+        # Cap it: a provider asking for a minute should fail the turn, not hold it.
+        return min(retry_after, policy.max_delay)
     # 2.0 (not 2) keeps the exponentiation typed as float (int ** int is Any in typeshed).
     capped = min(policy.base_delay * (2.0**attempt), policy.max_delay)
     return capped + rng() * policy.jitter

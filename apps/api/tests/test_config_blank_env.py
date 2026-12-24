@@ -25,7 +25,7 @@ def test_blank_optional_env_values_coerce_to_none(monkeypatch: pytest.MonkeyPatc
     monkeypatch.setenv("SAHANA_OPENAI_API_KEY", "")
     monkeypatch.setenv("SAHANA_TAVILY_API_KEY", "real-tavily-key")
 
-    settings = Settings(_env_file=None)  # type: ignore[call-arg]  # pydantic-settings init kwarg
+    settings = Settings(_env_file=None)
 
     assert settings.database_url is None
     assert settings.database_migration_url is None
@@ -58,9 +58,7 @@ async def test_app_boots_with_blank_database_url() -> None:
         assert live.json() == {"status": "alive"}
 
         ready = await client.get("/health/ready")
-        assert ready.status_code == 200
-        body = ready.json()
-        # Postgres is unconfigured, so it is reported as not-ready rather than
-        # checked-and-failing: no postgres check is registered (matching the
-        # established unset-DB contract), and nothing crashed getting here.
-        assert all(check["name"] != "postgres" for check in body["checks"])
+    assert ready.status_code == 503
+    problems = {check["name"]: check["detail"] for check in ready.json()["checks"]}
+    assert problems["postgres"] == "missing config: database_url"
+    assert problems["qdrant"] == "missing config: qdrant_url"

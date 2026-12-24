@@ -3,12 +3,12 @@
 ``create_app`` wires configuration, structured logging, CORS, the database,
 readiness registry, error handlers, and routers together. The lifespan handler
 owns startup and shutdown so the same construction path is used by the ASGI
-server and the test suite. The application boots even without a database
-configured: liveness stays up and readiness reports Postgres as not-ready.
+server and the test suite.
 """
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import TypedDict
@@ -16,6 +16,8 @@ from typing import TypedDict
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from sahana_api.auth.delivery import build_code_sender, make_sign_in_check
+from sahana_api.auth.tokens import TokenSigner
 from sahana_api.cag.cache import CagCache
 from sahana_api.config import Settings, get_settings
 from sahana_api.db.engine import Database
@@ -30,9 +32,15 @@ from sahana_api.llm.registry import ModelRegistry, build_model_registry
 from sahana_api.logging import configure_logging, get_logger
 from sahana_api.metrics import router as metrics_router
 from sahana_api.middleware import BodySizeLimitMiddleware, CorrelationIdMiddleware
-from sahana_api.ratelimit import build_rate_limiter
-from sahana_api.readiness import ReadinessRegistry
-from sahana_api.routers import chat_router, health_router, patients_router, sessions_router
+from sahana_api.ratelimit import RateLimiter
+from sahana_api.readiness import ReadinessRegistry, not_configured
+from sahana_api.routers import (
+    auth_router,
+    chat_router,
+    health_router,
+    patients_router,
+    sessions_router,
+)
 from sahana_api.tools.tavily import build_tavily_client, make_tavily_check
 from sahana_api.tools.wiring import build_real_deps
 from sahana_api.vector.client import VectorStore
@@ -55,12 +63,14 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     logger = get_logger("sahana_api.lifespan")
 
     registry: ReadinessRegistry = app.state.readiness
+    registry.register(make_sign_in_check(settings))
     database: Database | None = None
     if settings.database_url is not None:
         database = Database.from_settings(settings)
         registry.register(make_postgres_check(database))
         logger.info("database.configured")
     else:
+        registry.register(not_configured("postgres", "database_url"))
         logger.warning("database.not_configured")
     app.state.db = database
 
@@ -70,6 +80,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         registry.register(make_qdrant_check(vector.client))
         logger.info("vector_store.configured")
     else:
+        registry.register(not_configured("qdrant", "qdrant_url"))
         logger.warning("vector_store.not_configured")
     app.state.vector = vector
 
@@ -78,16 +89,19 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     models: ModelRegistry = build_model_registry(settings)
     registry.register(make_llm_check(settings))
     app.state.llm = models
-    logger.info("llm.configured", mode=settings.llm_mode, roles=sorted(models.configured_roles()))
+    logger.info(
+        "llm.configured", mode=settings.resolved_llm_mode, roles=sorted(models.configured_roles())
+    )
 
     registry.register(make_tavily_check(settings))
     tavily = build_tavily_client(settings)
-    logger.info("tavily.configured", mode=settings.tavily_mode)
+    logger.info("tavily.configured", mode=settings.resolved_tavily_mode)
 
     # Compile the decision graph once and reuse it. The CAG cache is attached when
     # a vector store is configured; otherwise the graph runs without a cache.
     cag_cache: CagCache | None = None
     retriever: KnowledgeRetriever | None = None
+    warm_up: asyncio.Task[None] | None = None
     if vector is not None:
         cag_cache = CagCache(
             vector.client,
@@ -97,6 +111,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             ttl_seconds=settings.cag_ttl_seconds,
             cacheable_routes=settings.cag_cacheable_routes,
         )
+        warm_up = asyncio.create_task(cag_cache.warm_up())
         try:
             retriever = KnowledgeRetriever(
                 vector.client,
@@ -128,6 +143,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     try:
         yield
     finally:
+        if warm_up is not None:
+            warm_up.cancel()
         if database is not None:
             await database.dispose()
         if vector is not None:
@@ -147,7 +164,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app = FastAPI(
         title=resolved.app_name,
         version=__version__,
-        summary="Hospital health assistant API.",
+        summary="Hospital patient assistant API.",
         lifespan=lifespan,
     )
     app.state.settings = resolved
@@ -157,7 +174,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.llm = None
     app.state.cag = None
     app.state.graph = None
-    app.state.rate_limiter = build_rate_limiter(resolved)
+    app.state.rate_limiter = RateLimiter(resolved)
+    app.state.tokens = TokenSigner.from_settings(resolved)
+    app.state.code_sender = build_code_sender(resolved)
 
     # Middleware is applied outermost-first in reverse add order, giving the flow:
     # correlation id -> CORS -> body-size limit -> app. The correlation id wraps
@@ -175,6 +194,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     register_exception_handlers(app)
 
     app.include_router(health_router)
+    app.include_router(auth_router)
     app.include_router(patients_router)
     app.include_router(sessions_router)
     app.include_router(chat_router)
@@ -182,7 +202,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/", summary="Service landing", tags=["meta"])
     async def root() -> RootResponse:
-        """Return the service name and version. Not a counted API endpoint."""
+        """Return the service name and version."""
         return {"name": resolved.app_name, "version": __version__}
 
     return app
