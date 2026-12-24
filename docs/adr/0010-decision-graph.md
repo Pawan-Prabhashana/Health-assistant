@@ -1,6 +1,6 @@
 # 10. The LangGraph decision graph
 
-- Status: Accepted
+- Status: Accepted. Extended by [ADR 0018](0018-safety-screen-and-shared-history.md)
 - Date: 2026-08-27
 
 ## Context
@@ -9,13 +9,12 @@ The core routing decision fans a question out to three classifiers, folds them
 into a single verdict, and dispatches to exactly one terminal. It must be
 concurrent (the slow router sets the latency floor while the guardrail and cache
 run for free), deterministic at the fan-in, and observable. The tool paths and
-the real synthesizer arrive in later phases, so Phase 4 must land the graph with
+the real synthesizer are separate concerns, so the graph is designed with
 a stable seam for them.
 
 ## Decision
 
-**LangGraph, this exact shape.** `START` fans out to three classifier nodes —
-`guardrail_node`, `router_node`, `cag_node` — that run concurrently; all three
+**LangGraph, this exact shape.** `START` fans out to three classifier nodes, `guardrail_node`, `router_node`, `cag_node`, that run concurrently; all three
 edge into `decide_node`; a conditional edge from `decide_node` dispatches to one
 of three terminals (`refusal_node`, `cached_answer_node`, `tool_then_synth_node`),
 each edging to `END`.
@@ -29,8 +28,7 @@ rather than overwrites.
 **`decide_node` is pure.** It makes no LLM call and no I/O; it delegates to a
 total `decide()` function that is unit-tested in isolation. Precedence:
 
-1. **Out-of-scope wins first.** If the guardrail says out of scope (or is absent —
-   fail closed), the verdict is `OUT_OF_SCOPE`, regardless of any cache candidate
+1. **Out-of-scope wins first.** If the guardrail says out of scope (or is absent, fail closed), the verdict is `OUT_OF_SCOPE`, regardless of any cache candidate
    or router route. An out-of-scope question never serves a cached answer or fires
    a tool.
 2. **Then a gated cache hit.** Otherwise, a `cag` candidate that is at/above
@@ -57,12 +55,12 @@ router's route. CRM is never allowlisted, so a patient-specific candidate is nev
 served under either policy.
 
 **The `ToolPath` seam.** `tool_then_synth_node` looks the chosen route up in a
-`ToolRegistry` and invokes the handler, then synthesizes. In Phase 4 the registry
+`ToolRegistry` and invokes the handler, then synthesizes. In graph tests the registry
 holds deterministic, typed stub handlers (one per route) and the synthesizer is a
-stub. Phase 5 swaps the handlers for the real CRM/RAG/direct/web-search tools and
-Phase 6 swaps the stub synth for the streamed model — by changing registrations,
+stub. The application registers the real CRM/RAG/direct/web-search tools and
+the streamed model instead, by changing registrations,
 not the graph. The `ToolPath`/`ToolResult`/`Synthesizer` types are defined now so
-Phase 5 is a drop-in.
+the real tools are a drop-in.
 
 **Invocation surface.** `build_graph(deps)` compiles the graph once (reused for
 every request, never rebuilt per call); `run_pipeline(graph, question, context)`
@@ -78,6 +76,6 @@ branch taken. No question text, patient id, or raw answer is placed in the trace
 - The routing decision is concurrent and its latency floor is the router alone.
 - Correctness lives in one pure, tested function; the graph is wiring.
 - The cache is gated exactly once, with full information, at the fan-in.
-- Phase 5 (real tools) and Phase 6 (streamed synth + chat endpoints) are additive:
+- The real tools, the streamed synth, and the chat endpoints are additive:
   they swap registrations behind the `ToolPath`/`Synthesizer` seam and wrap
   `run_pipeline`, without touching the graph shape or `decide()`.

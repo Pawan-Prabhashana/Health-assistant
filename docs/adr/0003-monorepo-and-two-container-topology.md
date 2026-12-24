@@ -14,8 +14,8 @@ how the browser reaches the API).
 
 **One repository, two apps.** The backend and frontend live in a single
 repository under `apps/api` and `apps/web`, each self-contained with its own
-tooling, dependencies, and Dockerfile. Shared concerns — the environment
-contract, compose topology, docs, and the task runner — live at the root.
+tooling, dependencies, and Dockerfile. Shared concerns, the environment
+contract, compose topology, docs, and the task runner, live at the root.
 
 **Two containers.** The system runs as two images:
 
@@ -26,7 +26,7 @@ contract, compose topology, docs, and the task runner — live at the root.
 
 Startup is health-gated: `web` depends on `api` with `condition:
 service_healthy`, and both services define healthchecks. A named `hf_cache`
-volume is reserved on `api` for a later-phase local embedder.
+volume is reserved on `api` for the local embedder.
 
 ## Consequences
 

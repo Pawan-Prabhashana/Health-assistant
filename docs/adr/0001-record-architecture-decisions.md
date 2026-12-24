@@ -5,9 +5,8 @@
 
 ## Context
 
-This project is built in ten phases by multiple contributors and is reviewed as
-a portfolio-grade production system. Decisions made early (stack, topology,
-conventions) constrain every later phase. Without a durable record, the rationale
+This project is meant to run in production and to be read by others. Decisions made early (stack, topology,
+conventions) constrain everything after them. Without a durable record, the rationale
 behind those decisions is lost and re-litigated, and reviewers cannot tell an
 intentional choice from an accident.
 

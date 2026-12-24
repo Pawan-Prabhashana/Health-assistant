@@ -1,11 +1,11 @@
 # 7. Vector store and embedder strategy
 
-- Status: Accepted
+- Status: Accepted. The model is now built into the image instead of the `hf_cache` volume ([ADR 0019](0019-demo-mode-and-local-stack.md))
 - Date: 2026-08-27
 
 ## Context
 
-Phase 2 introduces two vector-backed capabilities: a RAG knowledge corpus that
+Sahana has two vector-backed capabilities: a RAG knowledge corpus that
 needs high-quality retrieval, and a CAG answer cache that needs cheap, fast,
 API-free lookups to short-circuit repeat FAQs. These have different cost and
 quality profiles and therefore different embedders and vector dimensions.
@@ -14,11 +14,11 @@ quality profiles and therefore different embedders and vector dimensions.
 
 **Qdrant Cloud** is the vector store, with two collections:
 
-- `sahana_kb` — the RAG corpus, embedded with **OpenAI `text-embedding-3-small`**
+- `sahana_kb`, the RAG corpus, embedded with **OpenAI `text-embedding-3-small`**
   (1536 dims, cosine). Payload carries `doc_id`, `title`, `source`, `section`,
-  `chunk_index`, `text`, and `content_hash` so CRAG grading and citation (Phase 5)
+  `chunk_index`, `text`, and `content_hash` so CRAG grading and citation
   have what they need.
-- `sahana_cag` — the answer cache, embedded with a **local MiniLM**
+- `sahana_cag`, the answer cache, embedded with a **local MiniLM**
   (`all-MiniLM-L6-v2`, 384 dims, cosine).
 
 **Local embedder = fastembed (ONNX), not sentence-transformers + torch.**

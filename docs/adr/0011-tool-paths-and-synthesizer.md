@@ -1,13 +1,13 @@
 # 11. Tool paths, CRAG, Tavily, and the completing synthesizer
 
-- Status: Accepted
+- Status: Accepted. Patient records no longer reach a model since [ADR 0018](0018-safety-screen-and-shared-history.md)
 - Date: 2026-08-27
 
 ## Context
 
-Phase 4 shipped the decision graph with a `ToolPath` / `ToolResult` /
-`Synthesizer` seam and deterministic stubs. Phase 5 has to put real answers on
-the four proceed routes — CRM, RAG, direct, web search — without changing the
+The decision graph has a `ToolPath` / `ToolResult` /
+`Synthesizer` seam and deterministic stubs. This decision puts real answers on
+the four proceed routes, CRM, RAG, direct, web search, without changing the
 graph shape or `decide()`. The answers must be safe for a hospital concierge:
 CRM data is own-data-only and never fabricated; RAG and web citations must be
 real retrieved sources; every synth path must refuse to play clinician.
@@ -17,7 +17,7 @@ real retrieved sources; every synth path must refuse to play clinician.
 **Registration swap, not a graph change.** The four real tools and
 `CompletingSynthesizer` (which calls `get_model("synth").complete`) are wired
 through `build_tool_registry` / `build_real_deps`. Stubs remain for graph-shape
-tests. Phase 6 swaps `complete` for `stream` on the same `Synthesizer`
+tests. The chat endpoints swap `complete` for `stream` on the same `Synthesizer`
 protocol, wires `run_pipeline` into chat endpoints, persists messages, stores
 to CAG, and places the served-hit counter.
 
@@ -40,7 +40,7 @@ one batched structured call. If at least `crag_min_relevant` chunks grade
 relevant, those are the only sources cited. Otherwise the corrective action
 (when `crag_corrective_fallback` is on) is the web-search tool; if that is also
 empty, the honest not-found message is returned. Citations are labels taken
-from retrieved chunk `title`/`source` or Tavily URLs — never from the LLM.
+from retrieved chunk `title`/`source` or Tavily URLs, never from the LLM.
 
 **Tavily is a thin typed httpx wrapper, not the official SDK.** httpx is
 already a dependency; the search request/response is small; pinning
@@ -76,5 +76,5 @@ re-tune is a config change.
   corrective fallback, or admit not-found.
 - No new runtime dependency: Tavily rides on the existing `httpx` pin
   (`>=0.28.1,<0.29`).
-- Phase 6 is additive: stream the synth, wrap `run_pipeline` in chat
+- Streaming is additive: stream the synth, wrap `run_pipeline` in chat
   endpoints, persist, CAG store, served-hit counter.
